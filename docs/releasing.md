@@ -26,8 +26,9 @@ The version appears in:
 3. Merge to `main` with all five CI workflows green.
 4. Tag `v<version>` (the tag is also what Swift Package Manager resolves).
 5. Publish, native first, because the wrappers depend on them:
-   1. Android → Maven Central: `cd android && ./gradlew :dropplink:publish` (signing keys and Sonatype
-      credentials from CI secrets), then release the staging repository.
+   1. Android → Maven Central: `scripts/publish-android.sh` builds the signed bundle (it asks for the GPG
+      passphrase) and opens central.sonatype.com: Publish Component → upload the zip → wait for VALIDATED →
+      Publish. Each version is a new deployment; live on repo1.maven.org 10–30 minutes later.
    2. iOS → CocoaPods trunk, from the repository root: `pod trunk push Dropplink.podspec --allow-warnings`.
       SPM needs only the tag: it reads the root `Package.swift`, which points at `ios/Sources/Dropplink`.
       Both root files exist because SwiftPM and trunk resolve from the root; `ios/` keeps its own for
