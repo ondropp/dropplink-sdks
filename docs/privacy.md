@@ -70,6 +70,10 @@ All requests go over HTTPS to `attribution.ondropp.app` and are signed with your
 | You call `identify` (`/v1/identify`) | `userId` | Your own user id (1–128 chars; refused if it looks like an email or phone number). Linked to the `installId`. |
 | | `traits.emailHash`, `traits.phoneHash` | Only if you pass `email` / `phone`: lower-case hex SHA-256 of the normalised value (email trimmed and lower-cased; phone in E.164). Hashed data is still personal data: it identifies the same person to anyone who hashes the same address. |
 | You call `logout` | `userId: null` | Unlinks the user from the install. |
+| You call `setEmail` / `setPhone` (`/v1/contact`) | `email`, `phone` | The logged-in user's email or phone, **in plain text** (unlike identify's hashes), so you can send them messages. The server encrypts them and only ever shows them masked. Sent only after `identify`. |
+| You call `setConsent` | `consent`, `consentVersion` | The user's choice per channel (email, SMS, WhatsApp) and the name of the consent text they saw. |
+| You call `setPushToken`; and at launch and on foreground while a user is identified | `push.token`, `push.provider`, `push.permission` | This device's FCM or APNs push token, and whether the phone currently allows notifications. The server encrypts the token. |
+| You call `handlePushOpen` for a tapped Dropplink notification | event `dropplink_push_open` with `message_id` | Sent like a `track` event: which message was opened. |
 | Server response | `attribution` | Which link / campaign / creator the install came from, stored on the device for `getAttribution()`. |
 
 Nothing about consent is sent to the server: `setTrackingEnabled(false)` simply stops `track`, `identify` and
@@ -82,7 +86,7 @@ server on each launch. To stop those too, don't call `initialize` (see [consent.
 | Platform | Where | Contents |
 | --- | --- | --- |
 | Android | `dropplink.json` in `Context.noBackupFilesDir` | `installId`, `attributed` flag, last `attribution`, `trackingEnabled` (only when `false`) |
-| Android | `dropplink-queue.json`, same folder | Events and identify / logout calls not yet sent, plus the last identified user id. At most 1,000 events / 1 MB; events older than 7 days are dropped. |
+| Android | `dropplink-queue.json`, same folder | Events, identify / logout calls and contact updates (email, phone, consent) not yet sent, the last identified user id, and the push token. At most 1,000 events / 1 MB; events older than 7 days are dropped. |
 | iOS | `UserDefaults(suiteName: "app.ondropp.dropplink")` | `installId`, `attributed`, `attribution`, `trackingEnabled` |
 | iOS | `Application Support/Dropplink/dropplink-queue.json`, excluded from backup | As on Android |
 | iOS | Keychain, generic password `app.ondropp.dropplink` / `reinstallKey`, `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, not synchronizable | `reinstallKey` |
