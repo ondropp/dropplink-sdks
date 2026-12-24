@@ -146,4 +146,4 @@ npm run build     # dist/: ESM, CommonJS, types and dropplink.min.js
 ../scripts/sync-web-script.sh   # on release: copy the script into dropp-attribution's assets/
 ```
 
-Spec: [docs/sdk-spec.md](../docs/sdk-spec.md) section 12. Wire contract: dropp-attribution `docs/web-api.md`.
+Spec: [docs/sdk-spec.md](../docs/sdk-spec.md) section 12. Wire contract: dropp-attribution `docs/api/web-api.md`.

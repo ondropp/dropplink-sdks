@@ -18,7 +18,7 @@ No web changes. Released to keep the version shared with the other SDKs.
   `consent: 'granted'` mode is unchanged.
 
 First release: website behaviour and website orders (docs/sdk-spec.md section 12; wire contract:
-dropp-attribution `docs/web-api.md`).
+dropp-attribution `docs/api/web-api.md`).
 
 - Script tag (`dist/dropplink.min.js`, served as `/_d/s.js` on link domains) and `init(config)` for bundlers:
   page views including single-page navigations, engaged time, sessions (30 minutes idle), the landing's UTM tags,

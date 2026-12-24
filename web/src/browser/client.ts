@@ -5,7 +5,7 @@ import { VERSION } from '../version';
 import { KEYS, clearCookie, load, readCookie, remove, save, uuid, writeCookie } from './storage';
 import type { DropplinkWeb, Utm, WebConfig, WebEventItem, WebItem } from './types';
 
-// The website collector (docs/sdk-spec.md section 12; wire contract: dropp-attribution docs/web-api.md).
+// The website collector (docs/sdk-spec.md section 12; wire contract: dropp-attribution docs/api/web-api.md).
 // Behaviour only: the key is public, so nothing sent from here is trusted for money or credit.
 
 const SDK_VERSION = `${VERSION}-web`;

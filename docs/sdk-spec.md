@@ -143,7 +143,7 @@ it, so the install exists on the server first.
 
 ## 4. Requests and signing
 
-Exactly as [`dropp-attribution` docs/sdk-api.md](../../dropp-attribution-server/docs/sdk-api.md):
+Exactly as [`dropp-attribution` docs/api/sdk-api.md](../../dropp-attribution/docs/api/sdk-api.md):
 
 ```
 X-Key-Id:    <keyId>
@@ -291,7 +291,7 @@ Wrappers test their bridge (method names, argument conversion) with the platform
 ## 11. Events, revenue and users
 
 Server side: `/v1/events` and `/v1/identify` in
-[`dropp-attribution` docs/sdk-api.md](../../dropp-attribution-server/docs/sdk-api.md). Revenue the app
+[`dropp-attribution` docs/api/sdk-api.md](../../dropp-attribution/docs/api/sdk-api.md). Revenue the app
 reports is shown as **app-reported**. Revenue that pays creators comes from the brand's server
 (`/v1/s2s/events`), so the docs tell brands to send purchases from their backend and use `track` for the
 funnel.
@@ -333,7 +333,7 @@ phone is the whole value, after removing spaces, `(`, `)`, `.` and `-`, matching
 ### Contacts and push (Engage)
 
 Server side: `POST /v1/contact` in
-[`dropp-attribution` docs/sdk-api.md](../../dropp-attribution-server/docs/sdk-api.md). Contacts belong to
+[`dropp-attribution` docs/api/sdk-api.md](../../dropp-attribution/docs/api/sdk-api.md). Contacts belong to
 the identified user, so a contact call before `identify` (no `lastUserId`) is dropped with a debug log; a
 push token is kept and sent once a user is identified.
 
@@ -441,8 +441,8 @@ Never log prop values, email, phone, or hashes.
 ## 12. Web
 
 A website has no install and can't keep a secret, so the web SDK has two halves with two keys. The wire
-contract is dropp-attribution's [web-api.md](../../dropp-attribution-server/docs/web-api.md) (the script) and
-[s2s-api.md](../../dropp-attribution-server/docs/s2s-api.md) (orders).
+contract is dropp-attribution's [web-api.md](../../dropp-attribution/docs/api/web-api.md) (the script) and
+[s2s-api.md](../../dropp-attribution/docs/api/s2s-api.md) (orders).
 
 | Half | Import | Key | Sends |
 | --- | --- | --- | --- |

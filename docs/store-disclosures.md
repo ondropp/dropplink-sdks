@@ -24,6 +24,10 @@ This is not legal advice.
 | `identify(userId)` | User IDs | Identifiers → User ID |
 | `identify(..., email)` | Email address | Contact Info → Email Address |
 | `identify(..., phone)` | Phone number | Contact Info → Phone Number |
+| `setEmail(...)` (re-engagement) | Email address | Contact Info → Email Address |
+| `setPhone(...)` (re-engagement) | Phone number | Contact Info → Phone Number |
+| `setPushToken(...)` | Device or other IDs | Identifiers → Device ID |
+| `handlePushOpen(...)` | App interactions | Usage Data → Product Interaction |
 | The SDK at all (our server looks up country, region and city from the request) | Approximate location | Location → Coarse Location |
 
 **Why "App interactions" / "Product Interaction" even without `track`:** every launch sends `/v1/init`, which
@@ -67,6 +71,7 @@ network or your creators, that is sharing and you must declare it.) **Processed 
 | **User IDs** (Personal info) | You call `identify` | As for events | Analytics; Advertising or marketing |
 | **Email address** (Personal info) | You pass `email` to `identify` | As for events | Analytics; Advertising or marketing |
 | **Phone number** (Personal info) | You pass `phone` to `identify` | As for events | Analytics; Advertising or marketing |
+| **Email address**, **Phone number** (Personal info), for messages | You call `setEmail` / `setPhone` | Optional (you collect it with the user's consent) | Developer communications; Advertising or marketing |
 | **Approximate location** (Location) | Always (country, region and city from the request) | Required, unless you only call `initialize` after the user opts in | Analytics; Advertising or marketing |
 
 **Advertising or marketing**: Google's definition includes "measure ad performance". Dropplink's purpose is
@@ -94,6 +99,7 @@ uses (table at the top).
 | **Identifiers → User ID** | You call `identify` | **Yes** | **No** | Analytics |
 | **Contact Info → Email Address** | You pass `email` | **Yes** | **No** | Analytics |
 | **Contact Info → Phone Number** | You pass `phone` | **Yes** | **No** | Analytics |
+| **Contact Info → Email Address**, **Phone Number**, for messages | You call `setEmail` / `setPhone` | **Yes** | **No** | Developer's Advertising or Marketing; App Functionality |
 | **Location → Coarse Location** | Always (country, region and city from the request) | **Yes** | **No** | Analytics |
 
 Device ID covers both the install id and, on iOS, the Keychain `reinstallKey` (one per device, used only to
