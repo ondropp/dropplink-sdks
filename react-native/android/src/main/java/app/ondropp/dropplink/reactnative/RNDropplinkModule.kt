@@ -88,6 +88,41 @@ class RNDropplinkModule(reactContext: ReactApplicationContext) :
     }
 
     @ReactMethod
+    fun setEmail(email: String?) {
+        Dropplink.setEmail(email)
+    }
+
+    @ReactMethod
+    fun setPhone(phone: String?) {
+        Dropplink.setPhone(phone)
+    }
+
+    @ReactMethod
+    fun setConsent(consent: ReadableMap) {
+        fun flag(key: String): Boolean? =
+            if (consent.hasKey(key) && consent.getType(key) == ReadableType.Boolean) consent.getBoolean(key) else null
+        val version = if (consent.hasKey("version") && consent.getType("version") == ReadableType.String) consent.getString("version") else null
+        Dropplink.setConsent(flag("email"), flag("sms"), flag("whatsapp"), version)
+    }
+
+    @ReactMethod
+    fun setPushToken(token: String?, provider: String) {
+        // Android sends through FCM only; an APNs token can't belong to this device.
+        if (provider != "apns") Dropplink.setPushToken(token)
+    }
+
+    @ReactMethod
+    fun handlePushOpen(data: ReadableMap, promise: Promise) {
+        val strings = HashMap<String, String?>()
+        val keys = data.keySetIterator()
+        while (keys.hasNextKey()) {
+            val key = keys.nextKey()
+            if (data.getType(key) == ReadableType.String) strings[key] = data.getString(key)
+        }
+        promise.resolve(Dropplink.handlePushOpen(strings))
+    }
+
+    @ReactMethod
     fun setTrackingEnabled(enabled: Boolean) {
         Dropplink.setTrackingEnabled(enabled)
     }

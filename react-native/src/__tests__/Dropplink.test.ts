@@ -23,8 +23,13 @@ function setup(options: { linked?: boolean; initialUrl?: string | null } = {}) {
       (_userId: string, _email: string | null, _phone: string | null) => {}
     ),
     logout: jest.fn(),
+    setEmail: jest.fn((_email: string | null) => {}),
+    setPhone: jest.fn((_phone: string | null) => {}),
+    setConsent: jest.fn((_consent: object) => {}),
+    setPushToken: jest.fn((_token: string | null, _provider: string) => {}),
     setTrackingEnabled: jest.fn((_enabled: boolean) => {}),
     isTrackingEnabled: jest.fn((): Promise<boolean> => Promise.resolve(true)),
+    handlePushOpen: jest.fn((_data: Object): Promise<boolean> => Promise.resolve(true)),
     addListener: jest.fn(),
     removeListeners: jest.fn(),
   };
@@ -435,6 +440,55 @@ describe('identify', () => {
   });
 });
 
+describe('contacts and push', () => {
+  it('forwards each call, null meaning remove', () => {
+    const { api, nativeModule } = setup();
+    api.Dropplink.setEmail('priya@example.com');
+    api.Dropplink.setEmail(null);
+    api.Dropplink.setPhone('+919876543210');
+    api.Dropplink.setPushToken('fcm-token-example-0123456789abcdef');
+    api.Dropplink.setApnsToken(null);
+    expect(nativeModule.setEmail.mock.calls).toEqual([
+      ['priya@example.com'],
+      [null],
+    ]);
+    expect(nativeModule.setPhone).toHaveBeenCalledWith('+919876543210');
+    expect(nativeModule.setPushToken.mock.calls).toEqual([
+      ['fcm-token-example-0123456789abcdef', 'fcm'],
+      [null, 'apns'],
+    ]);
+  });
+
+  it('sends only the consent keys given, with the right types', () => {
+    const { api, nativeModule } = setup();
+    api.Dropplink.setConsent({ email: true, whatsapp: false, version: '2026-12-01' });
+    api.Dropplink.setConsent({ sms: 'yes' as unknown as boolean });
+    expect(nativeModule.setConsent.mock.calls).toEqual([
+      [{ email: true, whatsapp: false, version: '2026-12-01' }],
+      [{}],
+    ]);
+  });
+});
+
+describe('push opens', () => {
+  it('passes a Dropplink payload as strings and resolves the native answer', async () => {
+    const { api, nativeModule } = setup();
+    await expect(
+      api.Dropplink.handlePushOpen({ dropplink_mid: 'm_01HXYZ', dropplink_link: 'https://go.brand.com/cart', badge: 3 })
+    ).resolves.toBe(true);
+    expect(nativeModule.handlePushOpen).toHaveBeenCalledWith({ dropplink_mid: 'm_01HXYZ', dropplink_link: 'https://go.brand.com/cart' });
+  });
+
+  it('another notification never reaches the native module, and failures resolve false', async () => {
+    const { api, nativeModule } = setup();
+    await expect(api.Dropplink.handlePushOpen({ title: 'Sale' })).resolves.toBe(false);
+    await expect(api.Dropplink.handlePushOpen(null)).resolves.toBe(false);
+    expect(nativeModule.handlePushOpen).not.toHaveBeenCalled();
+    nativeModule.handlePushOpen.mockRejectedValueOnce(new Error('native'));
+    await expect(api.Dropplink.handlePushOpen({ dropplink_mid: 'm1' })).resolves.toBe(false);
+  });
+});
+
 describe('logout and tracking consent', () => {
   it('forwards logout', () => {
     const { api, nativeModule } = setup();
@@ -468,6 +522,9 @@ describe('events and users never throw', () => {
     });
     api.Dropplink.identify('u', { email: 'a@b.com' });
     api.Dropplink.logout();
+    api.Dropplink.setEmail('a@b.com');
+    api.Dropplink.setConsent({ email: true });
+    api.Dropplink.setPushToken('x'.repeat(20));
     api.Dropplink.setTrackingEnabled(false);
   };
 

@@ -217,6 +217,43 @@ retries.
 creators must come from your server: send them to `/v1/s2s/events` from your backend when the order is
 confirmed, and use `track` in the app for the funnel (views, add to cart, checkout started).
 
+## Re-engagement: contacts and push
+
+For push and email campaigns, tell Dropplink how to reach the logged-in user:
+
+```ts
+Dropplink.identify(user.id);
+Dropplink.setEmail(user.email);
+Dropplink.setPhone(user.phoneE164);
+Dropplink.setConsent({ email: marketingEmails, whatsapp: whatsappOptIn, version: '2026-12-01' });
+
+// FCM token (@react-native-firebase/messaging), on Android and iOS
+messaging().getToken().then(Dropplink.setPushToken);
+messaging().onTokenRefresh(Dropplink.setPushToken);
+// iOS apps sending through APNs directly: Dropplink.setApnsToken(hexToken)
+```
+
+When the user taps a notification:
+
+```ts
+messaging().onNotificationOpenedApp((m) => Dropplink.handlePushOpen(m.data));
+messaging().getInitialNotification().then((m) => m && Dropplink.handlePushOpen(m.data));
+```
+
+It records the open, which the message's report counts, and sends the message's link to your deep link
+listener. It returns `false` for notifications Dropplink didn't send, so you can handle your own.
+
+- Call them after `identify`: contacts belong to a user. Before it, they're dropped with a debug log; a
+  push token is kept and sent once a user is identified, and again after every new `identify`.
+- `null` removes a value. A burst of calls is sent as one request.
+- Consent: pass only the channels the user saw a choice for. Push needs no consent call: it follows the
+  phone's notification permission, which the SDK checks at launch and when the app comes to the
+  foreground. A user who unsubscribed (from an email link, say) can't be opted back in from the app; only
+  your server can (`PUT /v1/s2s/contacts/:userId`).
+- Unlike `identify`'s traits, the email and phone are sent in plain text (Dropplink encrypts them) and wait
+  in the queue file until sent. Never logged.
+- `setTrackingEnabled(false)` stops these calls too.
+
 ## Privacy
 
 The native SDKs do the collecting, so what's sent and stored is exactly as on Android and iOS:

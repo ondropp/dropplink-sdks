@@ -168,3 +168,58 @@ internal object EventValidation {
         return if (decimal.scale() <= 2) amount else decimal.setScale(2, RoundingMode.HALF_UP).toDouble()
     }
 }
+
+/**
+ * Local checks for the contact calls (spec section 11, Contacts). The server checks again; these catch
+ * obvious mistakes early. Logs name the call, never the value.
+ */
+internal object ContactValidation {
+    private val EMAIL = Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$")
+    private val E164 = Regex("^\\+[1-9]\\d{7,14}$")
+    private val INDIAN_MOBILE = Regex("^[6-9]\\d{9}$")
+    private const val MAX_EMAIL = 254
+    private const val MAX_VERSION = 64
+    const val MIN_TOKEN = 16
+    const val MAX_TOKEN = 4096
+
+    /** Marks a value the call must be dropped for. */
+    val INVALID = Any()
+
+    /** `JSONObject.NULL` for `null` (remove), the normalised email, or [INVALID]. */
+    fun email(raw: String?, logger: Logger): Any {
+        if (raw == null) return org.json.JSONObject.NULL
+        val value = raw.trim().lowercase(Locale.ROOT)
+        if (value.length > MAX_EMAIL || !EMAIL.matches(value)) {
+            logger.warn("setEmail dropped: not an email address")
+            return INVALID
+        }
+        return value
+    }
+
+    /** `JSONObject.NULL` for `null` (remove), the compact phone, or [INVALID]. */
+    fun phone(raw: String?, logger: Logger): Any {
+        if (raw == null) return org.json.JSONObject.NULL
+        val value = Pii.compactPhone(raw)
+        if (!E164.matches(value) && !INDIAN_MOBILE.matches(value)) {
+            logger.warn("setPhone dropped: use international format, e.g. +919876543210")
+            return INVALID
+        }
+        return value
+    }
+
+    /** The consent version to send, or `null` when absent or unusable (then omitted). */
+    fun version(raw: String?, logger: Logger): String? {
+        val value = raw?.trim() ?: return null
+        if (value.isEmpty() || value.length > MAX_VERSION) {
+            logger.warn("setConsent: version omitted: must be 1-$MAX_VERSION characters")
+            return null
+        }
+        return value
+    }
+
+    fun tokenOk(token: String, logger: Logger): Boolean {
+        if (token.length in MIN_TOKEN..MAX_TOKEN) return true
+        logger.warn("setPushToken dropped: a push token is $MIN_TOKEN-$MAX_TOKEN characters")
+        return false
+    }
+}

@@ -20,7 +20,8 @@ public struct Revenue: Equatable, Sendable {
 }
 
 // MARK: - Queue entries (internal)
-// Spec §11: the queue file is `{ "v": 1, "lastUserId", "items": [ { "kind": "event" | "identify", … } ] }`.
+// Spec §11: the queue file is `{ "v": 1, "lastUserId", "items": [ { "kind": "event" | "identify" | "contact", … } ],
+// "pushToken"?, "pushProvider"?, "pushSent"? }`.
 // Events are stored exactly as they are sent, so a retry sends the same `eventId` and `ts`.
 
 /// A prop value after validation: the JSON types the server accepts.
@@ -105,9 +106,115 @@ struct QueuedIdentify: Codable, Equatable, Sendable {
     }
 }
 
+/// One `/v1/contact` update (spec §11, Contacts): only the fields the app set. `.remove` is sent as JSON
+/// `null`, which removes the stored value; an absent field leaves it. Holds the plain email / phone until
+/// sent; never logged.
+struct QueuedContact: Codable, Equatable, Sendable {
+    enum Value<T: Codable & Equatable & Sendable>: Equatable, Sendable {
+        case set(T)
+        case remove
+    }
+
+    struct Consent: Codable, Equatable, Sendable {
+        var email: Bool?
+        var sms: Bool?
+        var whatsapp: Bool?
+
+        var isEmpty: Bool { email == nil && sms == nil && whatsapp == nil }
+    }
+
+    struct Push: Codable, Equatable, Sendable {
+        let token: String
+        /// `fcm` or `apns`.
+        let provider: String
+        /// Whether the phone shows this app's notifications now.
+        let permission: Bool
+    }
+
+    var email: Value<String>?
+    var phone: Value<String>?
+    var consent: Consent?
+    var consentVersion: String?
+    var push: Value<Push>?
+
+    private enum CodingKeys: String, CodingKey { case email, phone, consent, consentVersion, push }
+
+    init(email: Value<String>? = nil, phone: Value<String>? = nil, consent: Consent? = nil,
+         consentVersion: String? = nil, push: Value<Push>? = nil) {
+        self.email = email
+        self.phone = phone
+        self.consent = consent
+        self.consentVersion = consentVersion
+        self.push = push
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        email = try Self.decodeValue(String.self, container, .email)
+        phone = try Self.decodeValue(String.self, container, .phone)
+        consent = try container.decodeIfPresent(Consent.self, forKey: .consent)
+        consentVersion = try container.decodeIfPresent(String.self, forKey: .consentVersion)
+        push = try Self.decodeValue(Push.self, container, .push)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try Self.encodeValue(email, &container, .email)
+        try Self.encodeValue(phone, &container, .phone)
+        try container.encodeIfPresent(consent, forKey: .consent)
+        try container.encodeIfPresent(consentVersion, forKey: .consentVersion)
+        try Self.encodeValue(push, &container, .push)
+    }
+
+    /// `later`'s fields win; `consent` is merged per channel.
+    func merged(with later: QueuedContact) -> QueuedContact {
+        var out = self
+        if let email = later.email { out.email = email }
+        if let phone = later.phone { out.phone = phone }
+        if let consent = later.consent {
+            var mergedConsent = out.consent ?? Consent()
+            if let value = consent.email { mergedConsent.email = value }
+            if let value = consent.sms { mergedConsent.sms = value }
+            if let value = consent.whatsapp { mergedConsent.whatsapp = value }
+            out.consent = mergedConsent
+        }
+        if let version = later.consentVersion { out.consentVersion = version }
+        if let push = later.push { out.push = push }
+        return out
+    }
+
+    /// Field names, for logs (never the values).
+    var fieldNames: String {
+        var names: [String] = []
+        if consent != nil { names.append("consent") }
+        if consentVersion != nil { names.append("consentVersion") }
+        if email != nil { names.append("email") }
+        if phone != nil { names.append("phone") }
+        if push != nil { names.append("push") }
+        return names.joined(separator: ", ")
+    }
+
+    private static func decodeValue<T: Codable & Equatable & Sendable>(_ type: T.Type, _ container: KeyedDecodingContainer<CodingKeys>,
+                                       _ key: CodingKeys) throws -> Value<T>? {
+        guard container.contains(key) else { return nil }
+        if try container.decodeNil(forKey: key) { return .remove }
+        return .set(try container.decode(T.self, forKey: key))
+    }
+
+    private static func encodeValue<T: Codable & Equatable & Sendable>(_ value: Value<T>?, _ container: inout KeyedEncodingContainer<CodingKeys>,
+                                       _ key: CodingKeys) throws {
+        switch value {
+        case .set(let inner)?: try container.encode(inner, forKey: key)
+        case .remove?: try container.encodeNil(forKey: key)
+        case nil: break
+        }
+    }
+}
+
 enum QueueItem: Codable, Equatable, Sendable {
     case event(QueuedEvent)
     case identify(QueuedIdentify)
+    case contact(QueuedContact)
 
     private enum CodingKeys: String, CodingKey { case kind }
 
@@ -121,6 +228,7 @@ enum QueueItem: Codable, Equatable, Sendable {
         switch kind {
         case "event": self = .event(try QueuedEvent(from: decoder))
         case "identify": self = .identify(try QueuedIdentify(from: decoder))
+        case "contact": self = .contact(try QueuedContact(from: decoder))
         default:
             throw DecodingError.dataCorrupted(.init(codingPath: [CodingKeys.kind], debugDescription: "unknown kind \(kind)"))
         }
@@ -135,6 +243,9 @@ enum QueueItem: Codable, Equatable, Sendable {
         case .identify(let identify):
             try container.encode("identify", forKey: .kind)
             try identify.encode(to: encoder)
+        case .contact(let contact):
+            try container.encode("contact", forKey: .kind)
+            try contact.encode(to: encoder)
         }
     }
 }
@@ -147,8 +258,13 @@ struct QueueFile: Codable, Equatable, Sendable {
     /// The last user id queued or sent, so repeated `identify` calls with it are no-ops.
     var lastUserId: String?
     var items: [QueueItem] = []
+    /// The app's push token (APNs as lower-case hex) and provider, kept across logout and tracking off.
+    var pushToken: String?
+    var pushProvider: String?
+    /// `<provider>:<token>|<permission>` last queued for the current user.
+    var pushSent: String?
 
-    private enum CodingKeys: String, CodingKey { case v, lastUserId, items }
+    private enum CodingKeys: String, CodingKey { case v, lastUserId, items, pushToken, pushProvider, pushSent }
 
     init(lastUserId: String? = nil, items: [QueueItem] = []) {
         self.lastUserId = lastUserId
@@ -160,6 +276,9 @@ struct QueueFile: Codable, Equatable, Sendable {
         v = try container.decode(Int.self, forKey: .v)
         lastUserId = try container.decodeIfPresent(String.self, forKey: .lastUserId)
         items = try container.decode([QueueItem].self, forKey: .items)
+        pushToken = try container.decodeIfPresent(String.self, forKey: .pushToken)
+        pushProvider = try container.decodeIfPresent(String.self, forKey: .pushProvider)
+        pushSent = try container.decodeIfPresent(String.self, forKey: .pushSent)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -167,6 +286,9 @@ struct QueueFile: Codable, Equatable, Sendable {
         try container.encode(v, forKey: .v)
         try container.encode(lastUserId, forKey: .lastUserId)
         try container.encode(items, forKey: .items)
+        try container.encodeIfPresent(pushToken, forKey: .pushToken)
+        try container.encodeIfPresent(pushProvider, forKey: .pushProvider)
+        try container.encodeIfPresent(pushSent, forKey: .pushSent)
     }
 }
 
@@ -187,6 +309,37 @@ struct IdentifyRequest: Encodable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(installId, forKey: .installId)
         try identify.encode(to: encoder)
+    }
+}
+
+struct ContactRequest: Encodable {
+    let installId: String
+    let contact: QueuedContact
+
+    private enum CodingKeys: String, CodingKey { case installId }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(installId, forKey: .installId)
+        try contact.encode(to: encoder)
+    }
+}
+
+/// `/v1/contact` 200: only the warnings are read (the masked contact is for the brand's own checks).
+struct ContactResponse: Decodable, Equatable {
+    struct Warning: Decodable, Equatable {
+        let code: String
+        let channel: String
+        let message: String
+    }
+
+    let warnings: [Warning]
+
+    private enum CodingKeys: String, CodingKey { case warnings }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        warnings = try container.decodeIfPresent([Warning].self, forKey: .warnings) ?? []
     }
 }
 

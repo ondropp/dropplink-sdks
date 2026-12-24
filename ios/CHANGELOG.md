@@ -3,6 +3,19 @@
 All notable changes to the Dropplink iOS SDK. The version is shared with the Android, Flutter and React
 Native SDKs ([docs/sdk-spec.md](../docs/sdk-spec.md)).
 
+## Unreleased
+
+Re-engagement contacts and push (spec section 11, Contacts):
+
+- `setEmail`, `setPhone`, `setConsent(email, sms, whatsapp, version)` and `setPushToken(_:)` (APNs) / `setPushToken(fcmToken:)` send the
+  identified user's contact details, consent and this device's push token to `/v1/contact`, through the
+  event queue (after the identify they belong to; consecutive calls merged into one request).
+- The push token is kept across logout and sent again for each new user, with the phone's notification
+  permission, re-checked at launch and when the app comes to the foreground.
+- `handlePushOpen(userInfo:)` reports a tap on a Dropplink notification: it tracks `dropplink_push_open` with the
+  message id (once per message per launch) and opens the message's link through the deep link listener
+  (spec section 11, Push opens).
+
 ## 0.2.1 - Unreleased
 
 - Reinstall detection: a random key in the Keychain (this device only, never synced) survives the app

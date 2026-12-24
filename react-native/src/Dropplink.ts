@@ -2,6 +2,7 @@ import { Linking, NativeEventEmitter, Platform } from 'react-native';
 import NativeDropplink, { DEEP_LINK_EVENT, type Spec } from './NativeDropplink';
 import type {
   Attribution,
+  Consent,
   DeepLink,
   DeepLinkListener,
   DropplinkConfig,
@@ -181,7 +182,68 @@ export const Dropplink = {
   },
 
   /**
-   * `false` clears the native event queue and stops events and identify until set back to `true`
+   * The logged-in user's email, for re-engagement messages. Call after `identify`; `null` removes
+   * it. Sent to Dropplink (encrypted there), unlike identify's hashed traits. Never throws.
+   */
+  setEmail(email: string | null): void {
+    safely((m) => m.setEmail(email));
+  },
+
+  /** The logged-in user's phone, international format. Call after `identify`; `null` removes it. */
+  setPhone(phone: string | null): void {
+    safely((m) => m.setPhone(phone));
+  },
+
+  /**
+   * What the user chose on your consent screen. Pass only the channels the user saw a choice for.
+   * A user who unsubscribed from a channel can't be opted back in from the app (only from your
+   * server). Call after `identify`. Never throws.
+   */
+  setConsent(consent: Consent): void {
+    const out: Record<string, boolean | string> = {};
+    if (typeof consent.email === 'boolean') out.email = consent.email;
+    if (typeof consent.sms === 'boolean') out.sms = consent.sms;
+    if (typeof consent.whatsapp === 'boolean') out.whatsapp = consent.whatsapp;
+    if (typeof consent.version === 'string') out.version = consent.version;
+    safely((m) => m.setConsent(out));
+  },
+
+  /**
+   * This device's FCM token (`messaging().getToken()` and `onTokenRefresh`), on Android and iOS.
+   * Kept, and sent for whichever user is identified, with whether notifications are allowed
+   * (checked natively at launch and when the app comes to the foreground). `null` removes it.
+   */
+  setPushToken(token: string | null): void {
+    safely((m) => m.setPushToken(token, 'fcm'));
+  },
+
+  /** iOS apps that send through APNs directly: the device token as hex. Ignored on Android. */
+  setApnsToken(hexToken: string | null): void {
+    safely((m) => m.setPushToken(hexToken, 'apns'));
+  },
+
+  /**
+   * Reports a tap on a notification: pass its data (`remoteMessage.data` from
+   * `messaging().onNotificationOpenedApp` and `getInitialNotification()`, or your push library's payload).
+   * For a Dropplink message it records the open (`dropplink_push_open`, which the message's reports count) and
+   * opens the message's link through the deep link listener. Resolves whether the notification was
+   * Dropplink's. Only string values are read. Never rejects.
+   */
+  async handlePushOpen(data: Record<string, unknown> | null | undefined): Promise<boolean> {
+    if (!data || typeof data.dropplink_mid !== 'string') return false;
+    const strings: Record<string, string> = {};
+    for (const [key, value] of Object.entries(data)) {
+      if (typeof value === 'string') strings[key] = value;
+    }
+    try {
+      return (await native().handlePushOpen(strings)) === true;
+    } catch {
+      return false;
+    }
+  },
+
+  /**
+   * `false` clears the native event queue and stops events, identify and the contact calls until set back to `true`
    * (for consent). Persisted natively across launches. Attribution and deep links keep working.
    */
   setTrackingEnabled(enabled: boolean): void {

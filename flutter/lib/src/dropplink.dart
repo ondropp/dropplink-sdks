@@ -112,8 +112,73 @@ abstract final class Dropplink {
   /// Unlinks the user, e.g. when they log out. Events after it carry no user.
   static Future<void> logout() => _quietly(_channel.logout);
 
-  /// `false` clears the queued events and stops [track], [identify] and
-  /// [logout], until it is set back to `true`. Persisted across launches by
+  /// The logged-in user's email, for re-engagement messages. Call after
+  /// [identify]; `null` removes it. Sent to Dropplink (encrypted there),
+  /// unlike identify's hashed traits.
+  static Future<void> setEmail(String? email) =>
+      _quietly(() => _channel.setEmail(email));
+
+  /// The logged-in user's phone, international format (`+919876543210`).
+  /// Call after [identify]; `null` removes it.
+  static Future<void> setPhone(String? phone) =>
+      _quietly(() => _channel.setPhone(phone));
+
+  /// What the user chose on your consent screen. Pass only the channels the
+  /// user saw a choice for; [version] names the consent text they saw, e.g.
+  /// `'2026-12-01'`. A user who unsubscribed from a channel can't be opted
+  /// back in from the app (only from your server). Call after [identify].
+  static Future<void> setConsent({
+    bool? email,
+    bool? sms,
+    bool? whatsapp,
+    String? version,
+  }) => _quietly(
+    () => _channel.setConsent(
+      email: email,
+      sms: sms,
+      whatsapp: whatsapp,
+      version: version,
+    ),
+  );
+
+  /// This device's FCM token (`FirebaseMessaging.instance.getToken()` and
+  /// `onTokenRefresh`), on Android and iOS. Kept, and sent for whichever user
+  /// is identified, with whether notifications are allowed (checked by the
+  /// native SDK at launch and when the app comes to the foreground). `null`
+  /// removes it.
+  static Future<void> setPushToken(String? token) =>
+      _quietly(() => _channel.setPushToken(token, provider: 'fcm'));
+
+  /// iOS apps that send through APNs directly: the device token as hex
+  /// (`FirebaseMessaging.instance.getAPNSToken()` or your push plugin's).
+  /// `null` removes it. Ignored on Android.
+  static Future<void> setApnsToken(String? hexToken) =>
+      _quietly(() => _channel.setPushToken(hexToken, provider: 'apns'));
+
+  /// Reports a tap on a notification: pass its data
+  /// (`RemoteMessage.data` from `FirebaseMessaging.onMessageOpenedApp` and
+  /// `getInitialMessage()`, or your push plugin's payload). For a Dropplink
+  /// message it records the open (`dropplink_push_open`, which the message's
+  /// reports count) and opens the message's link through the deep link
+  /// listener. Returns whether the notification was Dropplink's. Only string
+  /// values are read; others are ignored.
+  static Future<bool> handlePushOpen(Map<String, dynamic>? data) async {
+    if (data == null || data['dropplink_mid'] is! String) return false;
+    final strings = <String, String>{
+      for (final entry in data.entries)
+        if (entry.value is String) entry.key: entry.value as String,
+    };
+    try {
+      return await _channel.handlePushOpen(strings);
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// `false` clears the queued events and stops [track], [identify],
+  /// [logout] and the contact calls, until it is set back to `true`. Persisted across launches by
   /// the native SDK, so it can hold the user's consent choice. Install
   /// attribution and deep links keep working. Default `true`.
   static Future<void> setTrackingEnabled(bool enabled) =>

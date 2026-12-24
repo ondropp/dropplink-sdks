@@ -91,6 +91,32 @@ class DropplinkPlugin :
                 Dropplink.logout()
                 result.success(null)
             }
+            "setEmail" -> {
+                Dropplink.setEmail(call.argument<String>("email"))
+                result.success(null)
+            }
+            "setPhone" -> {
+                Dropplink.setPhone(call.argument<String>("phone"))
+                result.success(null)
+            }
+            "setConsent" -> {
+                Dropplink.setConsent(
+                    call.argument<Boolean>("email"),
+                    call.argument<Boolean>("sms"),
+                    call.argument<Boolean>("whatsapp"),
+                    call.argument<String>("version"),
+                )
+                result.success(null)
+            }
+            "setPushToken" -> {
+                // Android sends through FCM only; an APNs token can't belong to this device.
+                if (call.argument<String>("provider") != "apns") Dropplink.setPushToken(call.argument<String>("token"))
+                result.success(null)
+            }
+            "handlePushOpen" -> {
+                val data = call.argument<Map<String, String>>("data")
+                result.success(Dropplink.handlePushOpen(data))
+            }
             "setTrackingEnabled" -> {
                 val enabled = call.argument<Boolean>("enabled")
                 if (enabled == null) {

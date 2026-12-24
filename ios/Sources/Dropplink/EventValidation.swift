@@ -189,6 +189,42 @@ enum EventValidation {
     }
 }
 
+/// Spec §11, Contacts: local checks for the contact calls. The server checks again; these catch obvious
+/// mistakes early. Reasons name the call, never the value.
+enum ContactValidation {
+    static let maxEmailLength = 254
+    static let maxVersionLength = 64
+    static let tokenLength = 16...4096
+
+    static func email(_ raw: String) -> EventValidation.Outcome<String> {
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard value.utf16.count <= maxEmailLength, value.matches(#"[^\s@]+@[^\s@]+\.[^\s@]{2,}"#) else {
+            return .dropped("not an email address")
+        }
+        return .valid(value)
+    }
+
+    static func phone(_ raw: String) -> EventValidation.Outcome<String> {
+        let value = raw.replacingOccurrences(of: #"[\s().-]"#, with: "", options: .regularExpression)
+        guard value.matches(#"\+[1-9][0-9]{7,14}"#) || value.matches(#"[6-9][0-9]{9}"#) else {
+            return .dropped("use international format, e.g. +919876543210")
+        }
+        return .valid(value)
+    }
+
+    /// `nil` when absent or unusable (then omitted).
+    static func version(_ raw: String?) -> String? {
+        guard let value = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !value.isEmpty, value.utf16.count <= maxVersionLength else { return nil }
+        return value
+    }
+
+    /// APNs device tokens go to the server as lower-case hex.
+    static func hex(_ data: Data) -> String {
+        data.map { String(format: "%02x", $0) }.joined()
+    }
+}
+
 extension String {
     /// The whole string matches `pattern`. `\z` rather than `$`, which in ICU also matches before a
     /// trailing newline (JavaScript's doesn't).

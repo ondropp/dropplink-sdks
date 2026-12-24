@@ -86,6 +86,20 @@ final class Recorder<Value>: @unchecked Sendable {
     }
 }
 
+/// A Bool tests flip by hand (the notification permission).
+final class Flag: @unchecked Sendable {
+    // @unchecked: all state is guarded by `lock`.
+    private let lock = NSLock()
+    private var current: Bool
+
+    init(_ value: Bool) { current = value }
+
+    var value: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return current }
+        set { lock.lock(); defer { lock.unlock() }; current = newValue }
+    }
+}
+
 /// A clock tests move by hand.
 final class TestClock: @unchecked Sendable {
     // @unchecked: all state is guarded by `lock`.
@@ -173,6 +187,7 @@ struct TestHarness {
     let queueFile: URL
     let core: DropplinkCore
     let queue = DispatchQueue(label: "dropplink.tests.delivery")
+    let notifications = Flag(true)
 
     /// The contract fixture's key (`init/request.ios.json`); tests never touch the real Keychain.
     static let reinstallKey = "5f2c9a7e-1b3d-4e6f-8a0b-2c4d6e8f0a1b"
@@ -192,6 +207,7 @@ struct TestHarness {
         self.clock = clock
         let sleeps = sleeps
         let logs = logs
+        let notifications = notifications
         core = DropplinkCore(environment: .init(
             http: http,
             storage: storage,
@@ -204,7 +220,8 @@ struct TestHarness {
             sleep: { sleeps.append($0) },
             random: { 0.5 }, // no jitter
             deliveryQueue: queue,
-            logSink: { _, line in logs.append(line) }
+            logSink: { _, line in logs.append(line) },
+            notificationsEnabled: { notifications.value }
         ))
     }
 

@@ -130,6 +130,9 @@ internal class FakeEnvironment(
         return referrer
     }
 
+    var notifications = true
+    override fun notificationsEnabled() = notifications
+
     val openedInBrowser = mutableListOf<String>()
     override fun openInBrowser(url: String): Boolean {
         openedInBrowser += url

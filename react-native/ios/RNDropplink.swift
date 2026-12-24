@@ -103,9 +103,59 @@ final class RNDropplink: RCTEventEmitter {
         Dropplink.logout()
     }
 
+    @objc(setEmail:)
+    func setEmail(_ email: String?) {
+        Dropplink.setEmail(email)
+    }
+
+    @objc(setPhone:)
+    func setPhone(_ phone: String?) {
+        Dropplink.setPhone(phone)
+    }
+
+    @objc(setConsent:)
+    func setConsent(_ consent: NSDictionary) {
+        Dropplink.setConsent(email: consent["email"] as? Bool, sms: consent["sms"] as? Bool,
+                             whatsapp: consent["whatsapp"] as? Bool, version: consent["version"] as? String)
+    }
+
+    @objc(setPushToken:provider:)
+    func setPushToken(_ token: String?, provider: String) {
+        if provider == "apns" {
+            Dropplink.setPushToken(token.flatMap(Self.data(hex:)))
+        } else {
+            Dropplink.setPushToken(fcmToken: token)
+        }
+    }
+
+    /// `nil` unless the string is an even number of hex digits.
+    private static func data(hex: String) -> Data? {
+        guard hex.count % 2 == 0 else { return nil }
+        var bytes = [UInt8]()
+        var index = hex.startIndex
+        while index < hex.endIndex {
+            let next = hex.index(index, offsetBy: 2)
+            guard let byte = UInt8(hex[index..<next], radix: 16) else { return nil }
+            bytes.append(byte)
+            index = next
+        }
+        return Data(bytes)
+    }
+
     @objc(setTrackingEnabled:)
     func setTrackingEnabled(_ enabled: Bool) {
         Dropplink.setTrackingEnabled(enabled)
+    }
+
+    @objc(handlePushOpen:resolver:rejecter:)
+    func handlePushOpen(
+        _ data: NSDictionary,
+        resolver resolve: @escaping RCTPromiseResolveBlock,
+        rejecter reject: @escaping RCTPromiseRejectBlock
+    ) {
+        var strings: [AnyHashable: Any] = [:]
+        for (key, value) in data { if let key = key as? String, let value = value as? String { strings[key] = value } }
+        resolve(Dropplink.handlePushOpen(userInfo: strings))
     }
 
     @objc(isTrackingEnabled:rejecter:)

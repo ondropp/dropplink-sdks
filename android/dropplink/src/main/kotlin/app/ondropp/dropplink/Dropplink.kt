@@ -2,6 +2,7 @@ package app.ondropp.dropplink
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.util.Log
 import app.ondropp.dropplink.internal.AppBackgroundWatcher
@@ -12,6 +13,7 @@ import app.ondropp.dropplink.internal.ExecutorScheduler
 import app.ondropp.dropplink.internal.LogcatSink
 import app.ondropp.dropplink.internal.Logger
 import app.ondropp.dropplink.internal.MainThreadExecutor
+import app.ondropp.dropplink.internal.PushOpen
 import app.ondropp.dropplink.internal.AndroidEnvironment
 import app.ondropp.dropplink.internal.Storage
 import app.ondropp.dropplink.internal.UrlConnectionHttpClient
@@ -31,6 +33,7 @@ import java.util.concurrent.Executors
  *
  * // Launcher activity's onCreate and onNewIntent
  * intent?.data?.let { Dropplink.handleDeepLink(it) }
+ * Dropplink.handlePushOpen(intent)
  *
  * // Anywhere
  * Dropplink.track("add_to_cart", mapOf("sku" to "TSHIRT-M"))
@@ -54,7 +57,7 @@ public object Dropplink {
     private var initializeCalled = false
     private val earlyLinks = ArrayList<String>()
 
-    // track / identify / logout / setTrackingEnabled made before initialize(), replayed in order once the
+    // track / identify / logout / contact calls / setTrackingEnabled made before initialize(), replayed in order once the
     // core exists (an app may record consent before it initializes the SDK).
     private val earlyCalls = ArrayList<(DropplinkCore) -> Unit>()
     private var earlyTrackingEnabled: Boolean? = null
@@ -113,7 +116,7 @@ public object Dropplink {
             )
             // Queue init before publishing the core, so no deep link can be sent ahead of it.
             newCore.start()
-            (appContext as? Application)?.registerActivityLifecycleCallbacks(AppBackgroundWatcher(newCore::onBackground))
+            (appContext as? Application)?.registerActivityLifecycleCallbacks(AppBackgroundWatcher(newCore::onBackground, newCore::onForeground))
             val (links, calls) = synchronized(lock) {
                 core = newCore
                 (earlyLinks.toList() to earlyCalls.toList()).also {
@@ -166,6 +169,31 @@ public object Dropplink {
         current?.handleDeepLink(url)
     }
 
+    /**
+     * Reports a tap on a notification, from the activity the tap opens (`onCreate` and `onNewIntent`):
+     * pass its intent. For a Dropplink message it records the open (`dropplink_push_open`, which the
+     * message's reports count) and opens the message's link through your [DeepLinkListener]. Returns
+     * whether the notification was Dropplink's; other notifications are left alone.
+     */
+    @JvmStatic
+    public fun handlePushOpen(intent: Intent?): Boolean {
+        val extras = intent?.extras ?: return false
+        return pushOpen { key -> extras.getString(key) }
+    }
+
+    /** Same as [handlePushOpen] with an intent, for a notification's data map (`RemoteMessage.data`, the RN and Flutter bridges). */
+    @JvmStatic
+    public fun handlePushOpen(data: Map<String, String?>?): Boolean {
+        if (data == null) return false
+        return pushOpen { key -> data[key] }
+    }
+
+    private fun pushOpen(get: (String) -> String?): Boolean {
+        val open = safely { PushOpen.parse(get) } ?: return false
+        withCore { it.handlePushOpen(open) }
+        return true
+    }
+
     /** The last attribution the server returned, or `null` before the first successful init. */
     @JvmStatic
     public fun getAttribution(): Attribution? = safely { core?.attribution }
@@ -213,8 +241,44 @@ public object Dropplink {
     }
 
     /**
-     * `false` (e.g. when the user declines tracking) clears the event queue and stops [track], [identify]
-     * and [logout] until it is set back to `true`. Persisted across launches. Install attribution and deep
+     * The logged-in user's email, for re-engagement messages. Call after [identify]; `null` removes it.
+     * Sent to Dropplink (encrypted there), unlike identify's hashed traits.
+     */
+    @JvmStatic
+    public fun setEmail(email: String?) {
+        withCore { it.setEmail(email) }
+    }
+
+    /** The logged-in user's phone, international format (`+919876543210`). Call after [identify]; `null` removes it. */
+    @JvmStatic
+    public fun setPhone(phone: String?) {
+        withCore { it.setPhone(phone) }
+    }
+
+    /**
+     * What the user chose on your consent screen. Pass only the channels the user saw a choice for;
+     * [version] names the consent text they saw, e.g. `"2026-12-01"`. A user who unsubscribed from a
+     * channel can't be opted back in from the app (only from your server). Call after [identify].
+     */
+    @JvmStatic
+    @JvmOverloads
+    public fun setConsent(email: Boolean? = null, sms: Boolean? = null, whatsapp: Boolean? = null, version: String? = null) {
+        withCore { it.setConsent(email, sms, whatsapp, version) }
+    }
+
+    /**
+     * This device's FCM token: call with `FirebaseMessaging.getToken()`'s result and from
+     * `onNewToken`. Kept, and sent for whichever user is identified, with whether notifications are
+     * allowed (checked by the SDK at launch and when the app comes to the foreground). `null` removes it.
+     */
+    @JvmStatic
+    public fun setPushToken(token: String?) {
+        withCore { it.setPushToken(token) }
+    }
+
+    /**
+     * `false` (e.g. when the user declines tracking) clears the event queue and stops [track], [identify],
+     * [logout] and the contact calls until it is set back to `true`. Persisted across launches. Install attribution and deep
      * links keep working. Default `true`.
      */
     @JvmStatic

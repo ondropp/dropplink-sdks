@@ -10,4 +10,7 @@ internal interface Environment {
 
     /** Opens [url] in a browser, never in this app. `false` if no browser could be started. */
     fun openInBrowser(url: String): Boolean
+
+    /** Whether the phone shows this app's notifications now. */
+    fun notificationsEnabled(): Boolean
 }

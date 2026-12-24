@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(UserNotifications)
+import UserNotifications
+#endif
 
 /// Everything behind the `Dropplink` facade: lifecycle (spec §3), deep link resolution (§7) and state.
 /// Events and identify (§11) live in `events`, which this type starts and re-inits for.
@@ -24,6 +27,8 @@ final class DropplinkCore: @unchecked Sendable {
         var random: @Sendable () -> Double
         var deliveryQueue: DispatchQueue
         var logSink: (@Sendable (Log.Level, String) -> Void)?
+        /// Whether the phone shows this app's notifications now (spec §11, Contacts).
+        var notificationsEnabled: @Sendable () async -> Bool = { await currentNotificationPermission() }
 
         static func live() -> Environment {
             Environment(
@@ -72,7 +77,8 @@ final class DropplinkCore: @unchecked Sendable {
         self.dispatcher = DeepLinkDispatcher(deliveryQueue: environment.deliveryQueue)
         self.events = EventPipeline(
             storage: environment.storage, store: environment.queueStore, scheduler: environment.scheduler,
-            now: environment.now, random: environment.random, logSink: environment.logSink
+            now: environment.now, random: environment.random,
+            notificationsEnabled: environment.notificationsEnabled, logSink: environment.logSink
         )
         self.log = Log(enabled: false, sink: environment.logSink)
     }
@@ -125,6 +131,25 @@ final class DropplinkCore: @unchecked Sendable {
         return Task.detached(priority: .utility) { [self] in
             await runInit(config: config)
         }
+    }
+
+    private var openedMessages: [String] = []
+
+    /// A tap on a Dropplink notification: records `dropplink_push_open` (once per message this launch)
+    /// and opens its link like a Universal Link.
+    func handlePushOpen(_ open: PushOpen) {
+        let first: Bool = lock.locked {
+            if openedMessages.contains(open.messageId) { return false }
+            openedMessages.append(open.messageId)
+            if openedMessages.count > PushOpen.remembered { openedMessages.removeFirst() }
+            return true
+        }
+        guard first else {
+            currentLog.info("push open \(open.messageId) already recorded")
+            return
+        }
+        events.track(PushOpen.event, props: [PushOpen.messageProp: open.messageId], revenue: nil)
+        if let link = open.link { handleDeepLink(link) }
     }
 
     /// Returns the task resolving `url` (tests await it), or `nil` when the URL was queued or ignored.
@@ -289,4 +314,23 @@ final class DropplinkCore: @unchecked Sendable {
             break
         }
     }
+}
+
+/// `authorized`, `provisional` and (iOS 14+) `ephemeral` all show notifications. Without
+/// UserNotifications notifications count as allowed.
+func currentNotificationPermission() async -> Bool {
+    #if canImport(UserNotifications) && !os(watchOS)
+    return await withCheckedContinuation { continuation in
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+            let status = settings.authorizationStatus
+            var allowed = status == .authorized || status == .provisional
+            #if os(iOS)
+            if #available(iOS 14.0, *), status == .ephemeral { allowed = true }
+            #endif
+            continuation.resume(returning: allowed)
+        }
+    }
+    #else
+    return true
+    #endif
 }

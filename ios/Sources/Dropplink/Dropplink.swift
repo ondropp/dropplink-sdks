@@ -46,6 +46,17 @@ public enum Dropplink {
         return true
     }
 
+    /// Reports a tap on a notification: call from `userNotificationCenter(_:didReceive:withCompletionHandler:)`
+    /// with `response.notification.request.content.userInfo`. For a Dropplink message it records the open
+    /// (`dropplink_push_open`, which the message's reports count) and opens the message's link through the
+    /// deep link listener. Returns whether the notification was Dropplink's; others are left alone.
+    @discardableResult
+    public static func handlePushOpen(userInfo: [AnyHashable: Any]) -> Bool {
+        guard let open = PushOpen.parse(userInfo) else { return false }
+        core.handlePushOpen(open)
+        return true
+    }
+
     /// The last attribution the server returned, or `nil` before the first successful init. Cached on disk.
     public static var attribution: Attribution? { core.attribution }
 
@@ -81,7 +92,41 @@ public enum Dropplink {
         core.events.logout()
     }
 
-    /// `false` clears the event queue and stops `track`, `identify` and `logout` until it's set back to
+    // MARK: Contacts and push (re-engagement)
+
+    /// The logged-in user's email, for re-engagement messages. Call after `identify`; `nil` removes it.
+    /// Sent to Dropplink (encrypted there), unlike identify's hashed traits.
+    public static func setEmail(_ email: String?) {
+        core.events.setEmail(email)
+    }
+
+    /// The logged-in user's phone, international format (`+919876543210`). Call after `identify`;
+    /// `nil` removes it.
+    public static func setPhone(_ phone: String?) {
+        core.events.setPhone(phone)
+    }
+
+    /// What the user chose on your consent screen. Pass only the channels the user saw a choice for;
+    /// `version` names the consent text they saw, e.g. `"2026-12-01"`. A user who unsubscribed from a
+    /// channel can't be opted back in from the app (only from your server). Call after `identify`.
+    public static func setConsent(email: Bool? = nil, sms: Bool? = nil, whatsapp: Bool? = nil, version: String? = nil) {
+        core.events.setConsent(email: email, sms: sms, whatsapp: whatsapp, version: version)
+    }
+
+    /// This device's APNs token, from `application(_:didRegisterForRemoteNotificationsWithDeviceToken:)`.
+    /// Kept, and sent for whichever user is identified, with whether notifications are allowed (checked
+    /// by the SDK at launch and when the app returns to the foreground). `nil` removes it.
+    public static func setPushToken(_ deviceToken: Data?) {
+        core.events.setPushToken(deviceToken.map(ContactValidation.hex), provider: "apns")
+    }
+
+    /// For apps that send through Firebase Cloud Messaging: the FCM registration token instead of the
+    /// APNs one. `nil` removes it.
+    public static func setPushToken(fcmToken: String?) {
+        core.events.setPushToken(fcmToken, provider: "fcm")
+    }
+
+    /// `false` clears the event queue and stops `track`, `identify`, `logout` and the contact calls until it's set back to
     /// `true`, across launches (for consent). Install attribution and deep links keep working.
     public static func setTrackingEnabled(_ enabled: Bool) {
         core.events.setTrackingEnabled(enabled)

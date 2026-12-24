@@ -3,7 +3,7 @@ import Foundation
 import UIKit
 #endif
 
-/// Spec §11: `track`, `identify`, `logout` and `setTrackingEnabled`, the on-disk queue behind them and
+/// Spec §11: `track`, `identify`, `logout`, the contact calls and `setTrackingEnabled`, the on-disk queue behind them and
 /// the flushes that empty it.
 ///
 /// Public calls validate on the caller's thread (cheap, and `props` isn't Sendable), then hand the entry
@@ -29,6 +29,7 @@ final class EventPipeline: @unchecked Sendable {
     private let scheduler: Scheduler
     private let now: @Sendable () -> Date
     private let random: @Sendable () -> Double
+    private let notificationsEnabled: @Sendable () async -> Bool
     /// Serial: applies queued entries and writes the file, in call order.
     private let workQueue = DispatchQueue(label: "app.ondropp.dropplink.events", qos: .utility)
     private let lock = NSLock()
@@ -51,15 +52,18 @@ final class EventPipeline: @unchecked Sendable {
     private var retryCount = 0
     private var writeScheduled = false
     private var backgroundObserver: NSObjectProtocol?
+    private var foregroundObserver: NSObjectProtocol?
 
     init(storage: Storage, store: QueueFileStore, scheduler: Scheduler,
          now: @escaping @Sendable () -> Date, random: @escaping @Sendable () -> Double,
+         notificationsEnabled: @escaping @Sendable () async -> Bool = { true },
          logSink: (@Sendable (Log.Level, String) -> Void)?) {
         self.storage = storage
         self.store = store
         self.scheduler = scheduler
         self.now = now
         self.random = random
+        self.notificationsEnabled = notificationsEnabled
         self.log = Log(enabled: false, sink: logSink)
     }
 
@@ -80,6 +84,8 @@ final class EventPipeline: @unchecked Sendable {
     @discardableResult
     func initDidSucceed() -> Task<Void, Never>? {
         lock.locked { initSucceeded = true }
+        // The permission may have changed while the app was closed.
+        syncPush()
         return flush(.initialized)
     }
 
@@ -184,6 +190,8 @@ final class EventPipeline: @unchecked Sendable {
                 if let userId = identify.userId, userId == queue.lastUserId { return false }
                 queue.append(identify)
                 queue.lastUserId = identify.userId
+                // The server detaches this device's push tokens from the previous user.
+                queue.pushSent = nil
                 persist()
                 return true
             }
@@ -192,6 +200,129 @@ final class EventPipeline: @unchecked Sendable {
                 return
             }
             log.info(identify.userId.map { "identify \($0) queued" } ?? "logout queued")
+            // The server moved this device's push token off the previous user: send it for this one.
+            if identify.userId != nil { syncPush() }
+            scheduleDebouncedFlush()
+        }
+    }
+
+    // MARK: Contacts and push (spec §11, Contacts)
+
+    func setEmail(_ email: String?) {
+        if let email {
+            switch ContactValidation.email(email) {
+            case .valid(let value): enqueueContact(QueuedContact(email: .set(value)), call: "setEmail")
+            case .dropped(let reason): currentLog.info("setEmail dropped: \(reason)")
+            }
+        } else {
+            enqueueContact(QueuedContact(email: .remove), call: "setEmail")
+        }
+    }
+
+    func setPhone(_ phone: String?) {
+        if let phone {
+            switch ContactValidation.phone(phone) {
+            case .valid(let value): enqueueContact(QueuedContact(phone: .set(value)), call: "setPhone")
+            case .dropped(let reason): currentLog.info("setPhone dropped: \(reason)")
+            }
+        } else {
+            enqueueContact(QueuedContact(phone: .remove), call: "setPhone")
+        }
+    }
+
+    func setConsent(email: Bool?, sms: Bool?, whatsapp: Bool?, version: String?) {
+        let consent = QueuedContact.Consent(email: email, sms: sms, whatsapp: whatsapp)
+        guard !consent.isEmpty else {
+            currentLog.info("setConsent ignored: no channel given")
+            return
+        }
+        if version != nil, ContactValidation.version(version) == nil {
+            currentLog.info("setConsent: version omitted: must be 1–\(ContactValidation.maxVersionLength) characters")
+        }
+        enqueueContact(QueuedContact(consent: consent, consentVersion: ContactValidation.version(version)), call: "setConsent")
+    }
+
+    /// `provider` is `fcm` or `apns`; a `nil` token removes it.
+    func setPushToken(_ token: String?, provider: String) {
+        if let token, !ContactValidation.tokenLength.contains(token.utf8.count) {
+            currentLog.info("setPushToken dropped: a push token is 16–4096 characters")
+            return
+        }
+        workQueue.async { [self] in
+            let removedForUser: Bool = lock.locked {
+                loadQueueIfNeeded()
+                if token == nil {
+                    let had = queue.pushToken != nil
+                    queue.pushToken = nil
+                    queue.pushProvider = nil
+                    queue.pushSent = nil
+                    let identified = had && storage.trackingEnabled && queue.lastUserId != nil
+                    if identified { queue.append(QueuedContact(push: .remove)) }
+                    persist()
+                    return identified
+                }
+                queue.pushToken = token
+                queue.pushProvider = provider
+                persist()
+                return false
+            }
+            if removedForUser {
+                currentLog.info("push token removed (queued)")
+                scheduleDebouncedFlush()
+            } else if token != nil {
+                syncPush()
+            }
+        }
+    }
+
+    /// Reads the notification permission, then queues the push token for the identified user when the
+    /// token or the permission differs from what was last queued for them. Returns the task (tests await it).
+    @discardableResult
+    func syncPush() -> Task<Void, Never> {
+        Task.detached(priority: .utility) { [self] in
+            let permission = await notificationsEnabled()
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                workQueue.async { [self] in
+                    let queued: Bool = lock.locked {
+                        loadQueueIfNeeded()
+                        guard storage.trackingEnabled, queue.lastUserId != nil, let token = queue.pushToken else { return false }
+                        let provider = queue.pushProvider ?? "fcm"
+                        let key = "\(provider):\(token)|\(permission)"
+                        guard queue.pushSent != key else { return false }
+                        queue.append(QueuedContact(push: .set(.init(token: token, provider: provider, permission: permission))))
+                        queue.pushSent = key
+                        persist()
+                        return true
+                    }
+                    if queued {
+                        currentLog.info("push token queued (notifications \(permission ? "allowed" : "off"))")
+                        scheduleDebouncedFlush()
+                    }
+                    done.resume()
+                }
+            }
+        }
+    }
+
+    private func enqueueContact(_ contact: QueuedContact, call: String) {
+        let log = currentLog
+        guard isTrackingEnabled else {
+            log.info("tracking is disabled; \(call) ignored")
+            return
+        }
+        workQueue.async { [self] in
+            let queued: Bool = lock.locked {
+                loadQueueIfNeeded()
+                guard queue.lastUserId != nil else { return false }
+                queue.append(contact)
+                persist()
+                return true
+            }
+            guard queued else {
+                log.info("\(call) dropped: call identify first (contacts belong to a user)")
+                return
+            }
+            log.info("\(call) queued")
             scheduleDebouncedFlush()
         }
     }
@@ -264,7 +395,7 @@ final class EventPipeline: @unchecked Sendable {
                 remove(batch)
                 continue
             }
-            let path = batch.isIdentify ? "v1/identify" : "v1/events"
+            let path = batch.path
             let attempt = await api.send(path, body: body)
             switch handle(attempt, batch: batch, log: api.log) {
             case .next:
@@ -328,6 +459,13 @@ final class EventPipeline: @unchecked Sendable {
             switch batch {
             case .identify(let identify):
                 log.info(identify.userId.map { "identify \($0) sent" } ?? "logout sent")
+            case .contact(let contact):
+                log.info("contact sent (\(contact.fieldNames))")
+                if let response = try? JSONDecoder().decode(ContactResponse.self, from: attempt.body) {
+                    for warning in response.warnings {
+                        log.info("contact: \(warning.code) (\(warning.channel)): \(warning.message)")
+                    }
+                }
             case .events:
                 logEventsResponse(attempt.body, log: log)
             }
@@ -354,7 +492,8 @@ final class EventPipeline: @unchecked Sendable {
             // 400 and any other 4xx (413, 403, …): this batch will never be accepted. Keeping it would
             // block every entry behind it, so drop it, as Android does.
             remove(batch)
-            log.error("\(batch.summary) dropped after \(statusCode) \(code ?? "unknown")")
+            let hint = code == "not_identified" ? " (call identify first)" : ""
+            log.error("\(batch.summary) dropped after \(statusCode) \(code ?? "unknown")\(hint)")
             return .next
         default:
             return .backoff(retryAfter: attempt.retryAfter)
@@ -381,6 +520,7 @@ final class EventPipeline: @unchecked Sendable {
             switch batch {
             case .events(let events): queue.removeEvents(Set(events.map(\.eventId)))
             case .identify(let identify): queue.removeIdentify(identify)
+            case .contact(let contact): queue.removeContact(contact)
             }
             persist()
         }
@@ -391,6 +531,7 @@ final class EventPipeline: @unchecked Sendable {
         switch batch {
         case .events(let events): return try? encoder.encode(EventsRequest(installId: installId, events: events))
         case .identify(let identify): return try? encoder.encode(IdentifyRequest(installId: installId, identify: identify))
+        case .contact(let contact): return try? encoder.encode(ContactRequest(installId: installId, contact: contact))
         }
     }
 
@@ -436,7 +577,16 @@ final class EventPipeline: @unchecked Sendable {
             guard let self, let application = notification.object as? UIApplication else { return }
             MainActor.assumeIsolated { self.flushInBackground(application) }
         }
-        lock.locked { backgroundObserver = observer }
+        // Back in the foreground: the user may have changed the notification permission in Settings.
+        let foreground = NotificationCenter.default.addObserver(
+            forName: UIApplication.willEnterForegroundNotification, object: nil, queue: nil
+        ) { [weak self] _ in
+            self?.syncPush()
+        }
+        lock.locked {
+            backgroundObserver = observer
+            foregroundObserver = foreground
+        }
         #endif
     }
 
@@ -477,11 +627,20 @@ extension EventQueue.Batch {
         return false
     }
 
+    var path: String {
+        switch self {
+        case .events: return "v1/events"
+        case .identify: return "v1/identify"
+        case .contact: return "v1/contact"
+        }
+    }
+
     /// For logs: never prop values or traits.
     var summary: String {
         switch self {
         case .events(let events): return "batch of \(events.count) event(s)"
         case .identify(let identify): return identify.userId.map { "identify \($0)" } ?? "logout"
+        case .contact(let contact): return "contact update (\(contact.fieldNames))"
         }
     }
 }

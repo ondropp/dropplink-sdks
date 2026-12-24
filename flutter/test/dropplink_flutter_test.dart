@@ -171,10 +171,13 @@ void main() {
   });
 
   group('track', () {
-    test('drops a prop value the channel can\'t encode instead of throwing', () async {
-      await Dropplink.track('add_to_cart', props: {'at': DateTime(2026)});
-      expect(calls, isEmpty);
-    });
+    test(
+      'drops a prop value the channel can\'t encode instead of throwing',
+      () async {
+        await Dropplink.track('add_to_cart', props: {'at': DateTime(2026)});
+        expect(calls, isEmpty);
+      },
+    );
 
     test('sends only the name when there are no props or revenue', () async {
       await Dropplink.track('app_open');
@@ -321,6 +324,84 @@ void main() {
       });
 
       await expectLater(Dropplink.logout(), completes);
+    });
+  });
+
+  group('contacts and push', () {
+    test('forward each call with null meaning remove', () async {
+      await Dropplink.setEmail('priya@example.com');
+      await Dropplink.setEmail(null);
+      await Dropplink.setPhone('+919876543210');
+      await Dropplink.setConsent(
+        email: true,
+        whatsapp: false,
+        version: '2026-12-01',
+      );
+      await Dropplink.setPushToken('fcm-token-example-0123456789abcdef');
+      await Dropplink.setApnsToken(null);
+
+      expect(calls.map((c) => c.method), [
+        'setEmail',
+        'setEmail',
+        'setPhone',
+        'setConsent',
+        'setPushToken',
+        'setPushToken',
+      ]);
+      expect(calls[0].arguments, {'email': 'priya@example.com'});
+      expect(calls[1].arguments, {'email': null});
+      expect(calls[2].arguments, {'phone': '+919876543210'});
+      expect(calls[3].arguments, {
+        'email': true,
+        'whatsapp': false,
+        'version': '2026-12-01',
+      });
+      expect(calls[4].arguments, {
+        'token': 'fcm-token-example-0123456789abcdef',
+        'provider': 'fcm',
+      });
+      expect(calls[5].arguments, {'token': null, 'provider': 'apns'});
+    });
+
+    test('do not throw when the native call fails', () async {
+      messenger.setMockMethodCallHandler(methods, (call) async {
+        throw PlatformException(code: 'oops');
+      });
+
+      await expectLater(Dropplink.setEmail('a@b.co'), completes);
+      await expectLater(Dropplink.setPushToken('x' * 20), completes);
+    });
+  });
+
+  group('handlePushOpen', () {
+    test(
+      'passes a Dropplink payload as strings and returns the answer',
+      () async {
+        reply = (call) => call.method == 'handlePushOpen' ? true : null;
+        final handled = await Dropplink.handlePushOpen(<String, dynamic>{
+          'dropplink_mid': 'm_01HXYZ',
+          'dropplink_link': 'https://go.brand.com/cart',
+          'badge': 3,
+        });
+        expect(handled, isTrue);
+        expect(calls.last.method, 'handlePushOpen');
+        expect(calls.last.arguments, {
+          'data': {
+            'dropplink_mid': 'm_01HXYZ',
+            'dropplink_link': 'https://go.brand.com/cart',
+          },
+        });
+      },
+    );
+
+    test('another notification never reaches the native SDK', () async {
+      final before = calls.length;
+      expect(
+        await Dropplink.handlePushOpen(<String, dynamic>{'title': 'Sale'}),
+        isFalse,
+      );
+      expect(await Dropplink.handlePushOpen(null), isFalse);
+      expect(calls.length, before);
     });
   });
 

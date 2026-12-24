@@ -52,6 +52,10 @@ Names are the same on every platform, adapted to the language's conventions.
 | `track(name, props?, revenue?)` | Records an in-app event (section 11). Validated, written to the on-disk queue and sent in the background. Never throws, never blocks. |
 | `identify(userId, email?, phone?)` | Links the brand's own user id to this install, when the user signs up or logs in. `email` / `phone` are optional and hashed on the device before they leave it. |
 | `logout()` | Unlinks the user (`/v1/identify` with `userId: null`). Events after it carry no user. |
+| `setEmail(email)` / `setPhone(phone)` | The logged-in user's email / phone for re-engagement messages (section 11, Contacts). `null` removes it. Needs `identify` first. |
+| `setConsent(email?, sms?, whatsapp?, version?)` | What the user chose on the app's consent screen, per channel. Only pass the channels the user saw a choice for. `version` names the consent text. |
+| `setPushToken(token)` | This device's push token (FCM on Android; APNs or FCM on iOS). `null` removes it. Stored, sent for the identified user, sent again after every `identify`, and with the phone's notification permission, which the SDK checks itself. |
+| `handlePushOpen(data)` | A tap on a notification, with its payload. For a Dropplink message it tracks `dropplink_push_open` and opens the message's link (section 11, Push opens). Returns whether the notification was Dropplink's. |
 | `setTrackingEnabled(enabled)` | `false` clears the queue and stops events and identify, persisted across launches (for consent). Install attribution and deep links keep working. Default `true`. |
 | `isTrackingEnabled()` | The current setting. |
 
@@ -84,6 +88,22 @@ only for the link delivered by `/v1/init` after a fresh install.
 | Swift | `track(_ name: String, props: [String: Any]? = nil, revenue: Revenue? = nil)` | `identify(userId: String, email: String? = nil, phone: String? = nil)` | `struct Revenue { amount: Double; currency: String; orderId: String? }` |
 | Dart | `Future<void> track(String name, {Map<String, Object?>? props, Revenue? revenue})` | `Future<void> identify(String userId, {String? email, String? phone})` | `class Revenue { double amount; String currency; String? orderId }` |
 | TypeScript | `track(name: string, options?: { props?: EventProps; revenue?: Revenue }): void` | `identify(userId: string, traits?: { email?: string; phone?: string }): void` | `{ amount: number; currency: string; orderId?: string }` |
+
+| | `setConsent` | `setPushToken` |
+| --- | --- | --- |
+| Kotlin | `setConsent(email: Boolean? = null, sms: Boolean? = null, whatsapp: Boolean? = null, version: String? = null)` (`@JvmStatic @JvmOverloads`) | `setPushToken(token: String?)` (FCM) |
+| Swift | `setConsent(email: Bool? = nil, sms: Bool? = nil, whatsapp: Bool? = nil, version: String? = nil)` | `setPushToken(_ deviceToken: Data?)` (APNs) and `setPushToken(fcmToken: String?)` |
+| Dart | `Future<void> setConsent({bool? email, bool? sms, bool? whatsapp, String? version})` | `Future<void> setPushToken(String? token)`; iOS: `setApnsToken(String? hexToken)` |
+| TypeScript | `setConsent(consent: { email?: boolean; sms?: boolean; whatsapp?: boolean; version?: string }): void` | `setPushToken(token: string \| null): void`; iOS: `setApnsToken(hexToken: string \| null): void` |
+
+`setEmail(email)` / `setPhone(phone)` take a nullable string everywhere.
+
+| | `handlePushOpen` |
+| --- | --- |
+| Kotlin | `handlePushOpen(intent: Intent?): Boolean` and `handlePushOpen(data: Map<String, String?>?): Boolean` |
+| Swift | `@discardableResult handlePushOpen(userInfo: [AnyHashable: Any]) -> Bool` |
+| Dart | `Future<bool> handlePushOpen(Map<String, dynamic>? data)` |
+| TypeScript | `handlePushOpen(data: Record<string, unknown> \| null \| undefined): Promise<boolean>` (never rejects) |
 
 `logout()`, `setTrackingEnabled(enabled)` and `isTrackingEnabled()` keep their names everywhere
 (Swift: `Dropplink.isTrackingEnabled` is a static property; Dart and TypeScript return `Future<bool>` /
@@ -310,6 +330,58 @@ phone is the whole value, after removing spaces, `(`, `)`, `.` and `-`, matching
   metadata. The server allows 5 identifies a minute per install, so this matters.
 - `logout()` queues `{ userId: null }` (no traits) and forgets the last user id.
 
+### Contacts and push (Engage)
+
+Server side: `POST /v1/contact` in
+[`dropp-attribution` docs/sdk-api.md](../../dropp-attribution-server/docs/sdk-api.md). Contacts belong to
+the identified user, so a contact call before `identify` (no `lastUserId`) is dropped with a debug log; a
+push token is kept and sent once a user is identified.
+
+- Each call appends a `contact` entry to the queue, after the identify it belongs to. When the last entry
+  in the queue is already a `contact`, the new fields are merged into it instead (later values win;
+  `consent` is merged per channel), so a burst of calls sends one request.
+- An entry holds only the fields the app set: absent means "leave as it is", `null` means "remove".
+- `email`: trimmed, lower-cased; must match `^[^\s@]+@[^\s@]+\.[^\s@]{2,}$` and be at most 254 chars, else
+  the call is dropped with a debug log. `phone`: spaces, `-`, `(`, `)` and `.` removed; must then match
+  `^\+[1-9]\d{7,14}$` or `^[6-9]\d{9}$` (an Indian mobile; the server adds `+91`). `version`: trimmed,
+  1–64 chars, else omitted. `consent` with no channel set is ignored.
+- Unlike identify traits, the plain email and phone are sent (the server encrypts them) and sit in the
+  queue file, in the app's private no-backup storage, until sent. Never logged.
+- **Push.** The token (16–4096 chars, else dropped) is kept in the queue file's metadata (`pushToken`,
+  `pushProvider`: `fcm` or `apns`, the APNs token as lower-case hex),
+  across logout and `setTrackingEnabled(false)`. A `push` field `{ token, provider, permission }` is
+  queued when the token or the permission differs from the last one queued for this user (`pushSent`), and
+  only while a user is identified. `permission` is whether the phone shows notifications now (Android:
+  `NotificationManager.areNotificationsEnabled()`, API 24+, else `true`; iOS: authorization `authorized`, `provisional` or
+  `ephemeral`). The SDK checks it after every successful init and whenever the app comes to the
+  foreground. Every queued identify and logout clears `pushSent` (the server detaches the device's tokens
+  from the previous user), so the token is queued again for the next user. `setPushToken(null)` queues
+  `push: null` when a user is identified and forgets the token.
+- Sent alone to `/v1/contact`, like an identify. `200`: remove it; log each `warnings` entry
+  (`consent_unsubscribed`: the user unsubscribed from that channel, only the brand's server can opt them
+  back in). `400 invalid_email` / `invalid_phone` and `409 not_identified` fall under "other `4xx`": remove
+  and log. Everything else as for events.
+- `setTrackingEnabled(false)` stops contact calls too (and clears `pushSent` with the queue).
+
+### Push opens
+
+Every push Dropplink sends carries, in its data payload, `dropplink_mid` (the message id) and, when the
+message has a link, `dropplink_link` (an `https` Dropplink link). The app passes the tapped
+notification's payload to `handlePushOpen`: Android the intent the tap opens (its extras) or
+`RemoteMessage.data`; iOS `response.notification.request.content.userInfo` from
+`userNotificationCenter(_:didReceive:withCompletionHandler:)`; Flutter and React Native the message's data map
+(only string values are passed to the native SDK).
+
+- Not Dropplink's: `dropplink_mid` missing, or not 1–64 of `A-Z a-z 0-9 _ -` after trimming. Returns
+  `false` and does nothing else, so the app handles its own notifications.
+- Dropplink's: returns `true` and tracks `dropplink_push_open` with `props: { message_id }`, through the
+  normal queue (so it obeys `setTrackingEnabled`, carries the identified user and is retried). The
+  same message id is recorded once per launch (the last 50 are remembered), since activities can be
+  given the same intent again.
+- `dropplink_link`, when it is `http(s)`, is then handled exactly like `handleDeepLink`: resolved
+  through `/v1/deeplink` and delivered to the deep link listener. Other schemes are ignored.
+- The server counts these events per message for the message's open rate.
+
 ### The queue
 
 `track`, `identify` and `logout` append an entry to the on-disk queue and return. Entries keep their
@@ -318,15 +390,18 @@ order, so an identify always reaches the server before the events tracked after 
 ```
 { "v": 1, "lastUserId": "user_8812" | null,
   "items": [ { "kind": "event", "eventId", "name", "ts", "props"?, "revenue"? },
-             { "kind": "identify", "userId": "user_8812" | null, "traits"? } ] }
+             { "kind": "identify", "userId": "user_8812" | null, "traits"? },
+             { "kind": "contact", "email"?, "phone"?, "consent"?, "consentVersion"?, "push"? } ],
+  "pushToken"?: "…", "pushProvider"?: "fcm" | "apns", "pushSent"?: "<provider>:<token>|<permission>" }
 ```
 
 **When it sends:** 1 s after the last `track`/`identify` (debounce), when the app goes to the background,
 and right after every successful `/v1/init`. Never before this launch's init has succeeded, because the
 server must know the install. One flush at a time.
 
-**A flush** takes items from the head: an `identify` is sent alone to `/v1/identify`; otherwise up to 100
-consecutive events (stopping before the next identify) and at most 60 KB of body go in one
+**A flush** takes items from the head: an `identify` is sent alone to `/v1/identify`, a `contact` alone to
+`/v1/contact`; otherwise up to 100
+consecutive events (stopping before the next identify or contact) and at most 60 KB of body go in one
 `/v1/events` request. It repeats until the queue is empty or a request fails.
 
 | Response | Do |
@@ -345,7 +420,7 @@ is sent on the next launch.
 
 **Caps:** at most 1,000 events and 1 MB in the file. When adding an event would exceed either, drop the
 oldest **non-revenue** event first; if only revenue events are left, drop the new event if it has no
-revenue, else the oldest revenue event. Identify entries are never dropped. On load and before every
+revenue, else the oldest revenue event. Identify and contact entries are never dropped. On load and before every
 flush, drop events whose `ts` is more than 7 days old (the server rejects them).
 
 **`setTrackingEnabled(false)`** empties the queue (and `lastUserId`), stops `track`, `identify`, `logout`

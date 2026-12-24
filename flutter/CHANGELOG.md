@@ -3,6 +3,13 @@
 All notable changes to `dropplink_flutter`. The version is shared with the Android, iOS and React Native
 SDKs ([docs/sdk-spec.md](../docs/sdk-spec.md)).
 
+## Unreleased
+
+- `Dropplink.setEmail`, `setPhone`, `setConsent(email:, sms:, whatsapp:, version:)`, `setPushToken` (FCM)
+  and `setApnsToken` (iOS, hex) bridge the native contact and push calls for re-engagement campaigns.
+- `Dropplink.handlePushOpen(data)` bridges the native push-open call: resolves `true` for a Dropplink
+  notification, after recording the open and opening its link.
+
 ## 0.2.1 - Unreleased
 
 - Built on the `Dropplink` pod 0.2.1, which detects reinstalls on iOS with a Keychain key, and

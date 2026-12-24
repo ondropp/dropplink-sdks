@@ -59,6 +59,15 @@ export type Revenue = {
 };
 
 /** Optional traits for {@link Dropplink.identify}. Hashed (SHA-256) on the device before sending. */
+/** What the user chose on the app's consent screen; only the channels the user saw a choice for. */
+export type Consent = {
+  email?: boolean;
+  sms?: boolean;
+  whatsapp?: boolean;
+  /** The version of the consent text the user saw, e.g. `'2026-12-01'`. */
+  version?: string;
+};
+
 export type IdentifyTraits = {
   email?: string;
   /** E.164, e.g. `+919812345678`. */

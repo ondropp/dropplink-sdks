@@ -49,6 +49,9 @@
             },
             "webVisitors": {
               "type": "number"
+            },
+            "contacts": {
+              "type": "number"
             }
           },
           "required": [

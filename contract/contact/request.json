@@ -1,0 +1,16 @@
+{
+  "installId": "8f14e45f-ceea-4e7a-9b6b-2f6a1c0d9e21",
+  "email": "priya@example.com",
+  "phone": "+919876543210",
+  "consent": {
+    "email": true,
+    "sms": false,
+    "whatsapp": true
+  },
+  "consentVersion": "2026-12-01",
+  "push": {
+    "token": "fcm-token-example-0123456789abcdef",
+    "provider": "fcm",
+    "permission": true
+  }
+}

@@ -97,6 +97,52 @@ class DropplinkChannel {
   /// Calls the native `logout`.
   Future<void> logout() => _methods.invokeMethod<void>('logout');
 
+  /// Calls the native `setEmail`; a null [email] removes it.
+  Future<void> setEmail(String? email) => _methods.invokeMethod<void>(
+    'setEmail',
+    <String, Object?>{'email': email},
+  );
+
+  /// Calls the native `setPhone`; a null [phone] removes it.
+  Future<void> setPhone(String? phone) => _methods.invokeMethod<void>(
+    'setPhone',
+    <String, Object?>{'phone': phone},
+  );
+
+  /// Calls the native `setConsent`. Null channels are left out.
+  Future<void> setConsent({
+    bool? email,
+    bool? sms,
+    bool? whatsapp,
+    String? version,
+  }) {
+    return _methods.invokeMethod<void>('setConsent', <String, Object?>{
+      'email': ?email,
+      'sms': ?sms,
+      'whatsapp': ?whatsapp,
+      'version': ?version,
+    });
+  }
+
+  /// Calls the native `setPushToken` with [provider] `fcm` or `apns`; a null
+  /// [token] removes it.
+  Future<void> setPushToken(String? token, {required String provider}) {
+    return _methods.invokeMethod<void>('setPushToken', <String, Object?>{
+      'token': token,
+      'provider': provider,
+    });
+  }
+
+  /// Calls the native `handlePushOpen` with a notification's data; `true` when
+  /// it was a Dropplink message.
+  Future<bool> handlePushOpen(Map<String, String> data) async {
+    final handled = await _methods.invokeMethod<bool>(
+      'handlePushOpen',
+      <String, Object?>{'data': data},
+    );
+    return handled ?? false;
+  }
+
   /// Calls the native `setTrackingEnabled`.
   Future<void> setTrackingEnabled(bool enabled) {
     return _methods.invokeMethod<void>('setTrackingEnabled', <String, Object?>{

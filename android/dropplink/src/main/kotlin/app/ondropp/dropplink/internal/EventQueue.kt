@@ -67,9 +67,40 @@ internal sealed class QueueItem {
         }
     }
 
+    /**
+     * A `/v1/contact` update (spec section 11, Contacts): only the fields the app set. A JSON `null`
+     * removes the stored value. Holds the plain email / phone until sent; never logged.
+     */
+    class Contact(fields: JSONObject) : QueueItem() {
+        val fields: JSONObject = JSONObject(fields.toString())
+
+        fun toWire(installId: String): JSONObject = JSONObject(fields.toString()).put("installId", installId)
+
+        override fun toJson(): JSONObject = JSONObject(fields.toString()).put("kind", KIND_CONTACT)
+
+        /** [later]'s fields win; `consent` is merged per channel. */
+        fun merged(later: Contact): Contact {
+            val out = JSONObject(fields.toString())
+            for (key in later.fields.keys()) {
+                val value = later.fields.get(key)
+                val current = out.optJSONObject(key)
+                if (key == "consent" && value is JSONObject && current != null) {
+                    for (channel in value.keys()) current.put(channel, value.get(channel))
+                } else {
+                    out.put(key, value)
+                }
+            }
+            return Contact(out)
+        }
+
+        /** Field names, for debug logs (never the values). */
+        fun describe(): String = fields.keys().asSequence().sorted().joinToString(", ")
+    }
+
     companion object {
         const val KIND_EVENT = "event"
         const val KIND_IDENTIFY = "identify"
+        const val KIND_CONTACT = "contact"
 
         fun fromJson(json: JSONObject): QueueItem? = when (json.optString("kind")) {
             KIND_EVENT -> Event(
@@ -82,6 +113,7 @@ internal sealed class QueueItem {
                 },
             )
             KIND_IDENTIFY -> Identify(json.stringOrNull("userId"), json.stringOrNull("emailHash"), json.stringOrNull("phoneHash"))
+            KIND_CONTACT -> Contact(JSONObject(json.toString()).apply { remove("kind") })
             else -> null
         }
 
@@ -105,7 +137,7 @@ internal sealed class QueueItem {
 internal class Batch(val path: String, val items: List<QueueItem>, val body: ByteArray)
 
 /**
- * The event queue (spec section 11): `track`, `identify` and `logout` entries in order, persisted as
+ * The event queue (spec section 11): `track`, `identify`, `logout` and contact entries in order, persisted as
  * `dropplink-queue.json` next to `dropplink.json`.
  *
  * Thread-safe. The file is rewritten (temp file, then rename) on every change, so a kill mid-write never
@@ -120,6 +152,9 @@ internal class EventQueue(
     private var loaded = false
     private val items = ArrayList<QueueItem>()
     private var lastUserId: String? = null
+    private var pushToken: String? = null
+    private var pushProvider: String? = null
+    private var pushSent: String? = null
     private var eventCount = 0
     private var bytes = FILE_OVERHEAD
 
@@ -151,20 +186,61 @@ internal class EventQueue(
         items.size
     }
 
-    /** Appends an identify (or a logout, `userId == null`) and remembers its user id. */
+    /**
+     * Appends an identify (or a logout, `userId == null`) and remembers its user id. The server detaches
+     * this device's push tokens from the previous user, so the token is due again ([pushSent] cleared).
+     */
     fun add(identify: QueueItem.Identify): Int = synchronized(lock) {
         load()
         addLocked(identify)
         lastUserId = identify.userId
+        pushSent = null
         persist()
         items.size
     }
 
-    /** Empties the queue and forgets the last user id (`setTrackingEnabled(false)`). */
+    /**
+     * Appends a contact update, or merges it into the last entry when that is a contact too. [pushKey],
+     * when given, is remembered as the push token and permission now queued for this user.
+     */
+    fun add(contact: QueueItem.Contact, pushKey: String? = null): Int = synchronized(lock) {
+        load()
+        val last = items.lastOrNull()
+        if (last is QueueItem.Contact) {
+            removeLocked(last)
+            addLocked(last.merged(contact))
+        } else {
+            addLocked(contact)
+        }
+        if (pushKey != null) pushSent = pushKey
+        persist()
+        items.size
+    }
+
+    /** The app's push token and its provider (`fcm` / `apns`), kept across logout and tracking off. */
+    fun pushToken(): Pair<String, String>? = synchronized(lock) {
+        load()
+        val token = pushToken ?: return null
+        token to (pushProvider ?: "fcm")
+    }
+
+    fun setPushToken(token: String?, provider: String?): Unit = synchronized(lock) {
+        load()
+        pushToken = token
+        pushProvider = token?.let { provider }
+        if (token == null) pushSent = null
+        persist()
+    }
+
+    /** `<provider>:<token>|<permission>` last queued for the current user, or `null`. */
+    fun pushSent(): String? = synchronized(lock) { load(); pushSent }
+
+    /** Empties the queue and forgets the last user id (`setTrackingEnabled(false)`). Keeps the push token. */
     fun clear(): Unit = synchronized(lock) {
-        loaded = true
+        load()
         items.clear()
         lastUserId = null
+        pushSent = null
         eventCount = 0
         bytes = FILE_OVERHEAD
         persist()
@@ -185,6 +261,9 @@ internal class EventQueue(
         val head = items.firstOrNull() ?: return null
         if (head is QueueItem.Identify) {
             return Batch("/v1/identify", listOf(head), head.toWire(installId).toString().toByteArray(Charsets.UTF_8))
+        }
+        if (head is QueueItem.Contact) {
+            return Batch("/v1/contact", listOf(head), head.toWire(installId).toString().toByteArray(Charsets.UTF_8))
         }
         val events = ArrayList<QueueItem.Event>()
         var size = BODY_OVERHEAD + installId.length
@@ -245,6 +324,9 @@ internal class EventQueue(
             val json = JSONObject(file.readText(Charsets.UTF_8))
             if (json.optInt("v") != VERSION) throw IllegalStateException("unknown version ${json.opt("v")}")
             lastUserId = json.stringOrNull("lastUserId")
+            pushToken = json.stringOrNull("pushToken")
+            pushProvider = json.stringOrNull("pushProvider")
+            pushSent = json.stringOrNull("pushSent")
             val array = json.getJSONArray("items")
             for (i in 0 until array.length()) {
                 // One unreadable entry shouldn't cost the rest of the queue.
@@ -259,6 +341,9 @@ internal class EventQueue(
             logger.debug("queue file unreadable, discarded: $e")
             items.clear()
             lastUserId = null
+            pushToken = null
+            pushProvider = null
+            pushSent = null
             eventCount = 0
             bytes = FILE_OVERHEAD
             file.delete()
@@ -271,6 +356,9 @@ internal class EventQueue(
         val json = JSONObject()
         json.put("v", VERSION)
         json.put("lastUserId", lastUserId ?: JSONObject.NULL)
+        pushToken?.let { json.put("pushToken", it) }
+        pushProvider?.let { json.put("pushProvider", it) }
+        pushSent?.let { json.put("pushSent", it) }
         json.put("items", JSONArray().apply { items.forEach { put(it.toJson()) } })
         try {
             writeAtomically(file, json.toString())
@@ -288,6 +376,7 @@ internal class EventQueue(
         const val MAX_AGE_SEC = 7 * 24 * 60 * 60L
 
         // `{"v":1,"lastUserId":"<128 chars>","items":[]}` and `{"installId":"","events":[]}`, rounded up.
+        // Push metadata isn't counted: the 1 MB cap is about events.
         private const val FILE_OVERHEAD = 192
         private const val BODY_OVERHEAD = 32
     }

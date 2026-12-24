@@ -71,6 +71,27 @@ public final class DropplinkPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
         case "logout":
             Dropplink.logout()
             result(nil)
+        case "setEmail":
+            Dropplink.setEmail(args["email"] as? String)
+            result(nil)
+        case "setPhone":
+            Dropplink.setPhone(args["phone"] as? String)
+            result(nil)
+        case "setConsent":
+            Dropplink.setConsent(email: args["email"] as? Bool, sms: args["sms"] as? Bool,
+                                 whatsapp: args["whatsapp"] as? Bool, version: args["version"] as? String)
+            result(nil)
+        case "setPushToken":
+            let token = args["token"] as? String
+            if args["provider"] as? String == "apns" {
+                Dropplink.setPushToken(token.flatMap(Data.init(hexString:)))
+            } else {
+                Dropplink.setPushToken(fcmToken: token)
+            }
+            result(nil)
+        case "handlePushOpen":
+            let data = args["data"] as? [String: String] ?? [:]
+            result(Dropplink.handlePushOpen(userInfo: data))
         case "setTrackingEnabled":
             guard let enabled = args["enabled"] as? Bool else {
                 result(FlutterError(code: "invalid_argument", message: "enabled is required", details: nil))
@@ -196,5 +217,22 @@ public final class DropplinkPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
         } else {
             activitiesBeforeInit.append(activity)
         }
+    }
+}
+
+private extension Data {
+    /// `nil` unless the string is an even number of hex digits.
+    init?(hexString: String) {
+        guard hexString.count % 2 == 0 else { return nil }
+        var bytes = [UInt8]()
+        bytes.reserveCapacity(hexString.count / 2)
+        var index = hexString.startIndex
+        while index < hexString.endIndex {
+            let next = hexString.index(index, offsetBy: 2)
+            guard let byte = UInt8(hexString[index..<next], radix: 16) else { return nil }
+            bytes.append(byte)
+            index = next
+        }
+        self.init(bytes)
     }
 }

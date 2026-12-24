@@ -68,7 +68,13 @@ internal class DropplinkCore(
 
     /** Queues `/v1/init`, then a flush of whatever earlier launches left in the queue. Called once per process. */
     fun start() {
-        runInBackground("init") { if (runInit()) flush() }
+        runInBackground("init") {
+            if (runInit()) {
+                // The permission may have changed while the app was closed.
+                runOnIo("push permission") { if (queuePushIfChanged()) scheduleFlush() }
+                flush()
+            }
+        }
     }
 
     /** @param atMs When the app called `track`; the event's `ts` (seconds). */
@@ -100,8 +106,104 @@ internal class DropplinkCore(
             }
             queue.add(item)
             logger.debug("identify ${item.userId} (queued)")
+            // The server moved this device's push token off the previous user: send it for this one.
+            queuePushIfChanged()
             scheduleFlush()
         }
+    }
+
+    // --- Contacts and push (spec section 11, Contacts) ----------------------------------------------
+
+    fun setEmail(email: String?) {
+        val value = ContactValidation.email(email, logger)
+        if (value === ContactValidation.INVALID) return
+        queueContact("setEmail", JSONObject().put("email", value))
+    }
+
+    fun setPhone(phone: String?) {
+        val value = ContactValidation.phone(phone, logger)
+        if (value === ContactValidation.INVALID) return
+        queueContact("setPhone", JSONObject().put("phone", value))
+    }
+
+    fun setConsent(email: Boolean?, sms: Boolean?, whatsapp: Boolean?, version: String?) {
+        val consent = JSONObject()
+        email?.let { consent.put("email", it) }
+        sms?.let { consent.put("sms", it) }
+        whatsapp?.let { consent.put("whatsapp", it) }
+        if (consent.length() == 0) {
+            logger.warn("setConsent ignored: no channel given")
+            return
+        }
+        val fields = JSONObject().put("consent", consent)
+        ContactValidation.version(version, logger)?.let { fields.put("consentVersion", it) }
+        queueContact("setConsent", fields)
+    }
+
+    /** [provider] `fcm` or `apns`; `null` [token] removes it. */
+    fun setPushToken(token: String?, provider: String = PROVIDER_FCM) {
+        if (token != null && !ContactValidation.tokenOk(token, logger)) return
+        runOnIo("setPushToken") {
+            val identified = isTrackingEnabled && queue.lastUserId() != null
+            if (token == null) {
+                val had = queue.pushToken() != null
+                queue.setPushToken(null, null)
+                if (had && identified) {
+                    queue.add(QueueItem.Contact(JSONObject().put("push", JSONObject.NULL)))
+                    logger.debug("push token removed (queued)")
+                    scheduleFlush()
+                }
+                return@runOnIo
+            }
+            queue.setPushToken(token, provider)
+            if (identified) {
+                if (queuePushIfChanged()) scheduleFlush()
+            } else {
+                logger.debug("push token kept; sent once a user is identified")
+            }
+        }
+    }
+
+    /** The app came to the foreground: the user may have changed the notification permission. */
+    fun onForeground() {
+        runOnIo("push permission") { if (queuePushIfChanged()) scheduleFlush() }
+    }
+
+    private fun queueContact(name: String, fields: JSONObject) {
+        if (!isTrackingEnabled) {
+            logger.debug("$name ignored: tracking is disabled")
+            return
+        }
+        runOnIo(name) {
+            if (queue.lastUserId() == null) {
+                logger.warn("$name dropped: call identify first (contacts belong to a user)")
+                return@runOnIo
+            }
+            queue.add(QueueItem.Contact(fields))
+            logger.debug("$name (queued)")
+            scheduleFlush()
+        }
+    }
+
+    /**
+     * On the I/O thread. Queues this device's push token and permission for the identified user when
+     * either differs from what was last queued for them. `true` if something was queued.
+     */
+    private fun queuePushIfChanged(): Boolean {
+        if (!isTrackingEnabled || queue.lastUserId() == null) return false
+        val (token, provider) = queue.pushToken() ?: return false
+        val permission = try {
+            environment.notificationsEnabled()
+        } catch (t: Throwable) {
+            logger.warn("notification permission unreadable: $t")
+            return false
+        }
+        val key = "$provider:$token|$permission"
+        if (queue.pushSent() == key) return false
+        val push = JSONObject().put("token", token).put("provider", provider).put("permission", permission)
+        queue.add(QueueItem.Contact(JSONObject().put("push", push)), pushKey = key)
+        logger.debug("push token (queued, notifications ${if (permission) "allowed" else "off"})")
+        return true
     }
 
     fun logout() {
@@ -129,6 +231,26 @@ internal class DropplinkCore(
     /** The app went to the background: send what's waiting while the process is still alive. */
     fun onBackground() {
         runInBackground("flush") { flush() }
+    }
+
+    private val openedMessages = LinkedHashSet<String>()
+
+    /**
+     * A tap on a Dropplink notification: records `dropplink_push_open` (once per message this launch) and
+     * opens its link like an App Link.
+     */
+    fun handlePushOpen(open: PushOpen.Open) {
+        val first = synchronized(openedMessages) {
+            if (!openedMessages.add(open.messageId)) return@synchronized false
+            if (openedMessages.size > PushOpen.REMEMBERED) openedMessages.remove(openedMessages.first())
+            true
+        }
+        if (!first) {
+            logger.debug("push open ${open.messageId} already recorded")
+            return
+        }
+        track(PushOpen.EVENT, mapOf(PushOpen.MESSAGE_PROP to open.messageId), null)
+        open.link?.let(::handleDeepLink)
     }
 
     fun handleDeepLink(url: String) {
@@ -365,7 +487,14 @@ internal class DropplinkCore(
                     // 400 and any other 4xx (413, 403, …): a malformed batch (an SDK bug) or a refused
                     // identify. Retrying won't help, and keeping it would block everything behind it.
                     logStop(name, status, error)
-                    logger.warn("$name: dropped ${batch.items.size} queued ${if (name == "identify") "identify" else "events"}")
+                    logger.warn(
+                        when (name) {
+                            "identify" -> "identify: dropped the queued identify"
+                            "contact" -> "contact: dropped the queued contact update" +
+                                if (error?.code == "not_identified") " (call identify first)" else ""
+                            else -> "$name: dropped ${batch.items.size} queued events"
+                        },
+                    )
                     queue.remove(batch.items)
                 }
                 else -> {
@@ -398,6 +527,20 @@ internal class DropplinkCore(
     }
 
     private fun logSent(batch: Batch, response: HttpResponse) {
+        val contact = batch.items.singleOrNull() as? QueueItem.Contact
+        if (contact != null) {
+            logger.debug("contact sent (${contact.describe()})")
+            try {
+                val warnings = JSONObject(response.body).optJSONArray("warnings")
+                for (i in 0 until (warnings?.length() ?: 0)) {
+                    val w = warnings!!.getJSONObject(i)
+                    logger.warn("contact: ${w.optString("code")} (${w.optString("channel")}): ${w.optString("message")}")
+                }
+            } catch (e: Exception) {
+                logger.warn("contact ${response.status}: unreadable response: $e")
+            }
+            return
+        }
         val identify = batch.items.singleOrNull() as? QueueItem.Identify
         if (identify != null) {
             logger.debug(if (identify.userId == null) "logout sent" else "identify ${identify.userId} sent")
@@ -490,6 +633,8 @@ internal class DropplinkCore(
         private const val TYPE_ATTRIBUTED = "attributed"
         private const val MAX_URL_LENGTH = 2048
         private const val DEBOUNCE_MS = 1_000L
+        const val PROVIDER_FCM = "fcm"
+        const val PROVIDER_APNS = "apns"
 
         fun isHttpUrl(url: String): Boolean =
             url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true)

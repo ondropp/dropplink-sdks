@@ -13,6 +13,7 @@ struct EventQueue: Equatable {
     enum Batch: Equatable {
         case events([QueuedEvent])
         case identify(QueuedIdentify)
+        case contact(QueuedContact)
     }
 
     enum AppendResult: Equatable {
@@ -45,6 +46,21 @@ struct EventQueue: Equatable {
         set { file.lastUserId = newValue }
     }
 
+    var pushToken: String? {
+        get { file.pushToken }
+        set { file.pushToken = newValue }
+    }
+
+    var pushProvider: String? {
+        get { file.pushProvider }
+        set { file.pushProvider = newValue }
+    }
+
+    var pushSent: String? {
+        get { file.pushSent }
+        set { file.pushSent = newValue }
+    }
+
     /// Approximate size of the file: items plus separators and the envelope.
     var byteCount: Int {
         64 + (file.lastUserId?.utf8.count ?? 0) + itemBytes
@@ -64,7 +80,7 @@ struct EventQueue: Equatable {
             } else if let index = file.items.firstIndex(where: { $0.event != nil }) {
                 remove(at: index)
             } else {
-                break // only identify entries left, and those are never dropped
+                break // only identify and contact entries left, and those are never dropped
             }
             evicted += 1
         }
@@ -76,6 +92,19 @@ struct EventQueue: Equatable {
     mutating func append(_ identify: QueuedIdentify) {
         let item = QueueItem.identify(identify)
         insert(item, size: Self.encodedSize(item))
+    }
+
+    /// Appends a contact update, or merges it into the last entry when that is a contact too, so a
+    /// burst of calls sends one request. Never dropped by the caps.
+    mutating func append(_ contact: QueuedContact) {
+        if case .contact(let last)? = file.items.last {
+            remove(at: file.items.count - 1)
+            let item = QueueItem.contact(last.merged(with: contact))
+            insert(item, size: Self.encodedSize(item))
+        } else {
+            let item = QueueItem.contact(contact)
+            insert(item, size: Self.encodedSize(item))
+        }
     }
 
     /// Drops events more than 7 days old, which the server rejects. Returns how many.
@@ -93,11 +122,12 @@ struct EventQueue: Equatable {
         return before - count
     }
 
-    /// What to send next: an identify alone, or the run of events at the head (up to 100 and 60 KB,
-    /// stopping before the next identify).
+    /// What to send next: an identify or a contact alone, or the run of events at the head (up to 100
+    /// and 60 KB, stopping before the next identify or contact).
     func nextBatch() -> Batch? {
         guard let first = file.items.first else { return nil }
         if case .identify(let identify) = first { return .identify(identify) }
+        if case .contact(let contact) = first { return .contact(contact) }
         var events: [QueuedEvent] = []
         var bytes = 64
         for (item, size) in zip(file.items, sizes) {
@@ -127,8 +157,20 @@ struct EventQueue: Equatable {
         remove(at: 0)
     }
 
+    /// Removes the contact update that was sent, if it's still at the head unchanged. (One merged into
+    /// meanwhile is sent again, which is harmless: the server stores the latest values.)
+    mutating func removeContact(_ contact: QueuedContact) {
+        guard file.items.first == .contact(contact) else { return }
+        remove(at: 0)
+    }
+
+    /// `setTrackingEnabled(false)`: everything goes but the push token.
     mutating func removeAll() {
+        let token = file.pushToken
+        let provider = file.pushProvider
         self = EventQueue()
+        file.pushToken = token
+        file.pushProvider = provider
     }
 
     private mutating func insert(_ item: QueueItem, size: Int) {

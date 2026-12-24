@@ -32,6 +32,15 @@ export interface Spec extends TurboModule {
   ): void;
   identify(userId: string, email: string | null, phone: string | null): void;
   logout(): void;
+  // Contacts and push (docs/sdk-spec.md section 11, Contacts). `null` removes the value.
+  setEmail(email: string | null): void;
+  setPhone(phone: string | null): void;
+  /** Only the keys given are sent: `email`, `sms`, `whatsapp` (booleans), `version` (string). */
+  setConsent(consent: Object): void;
+  /** `provider` is `fcm` or `apns` (hex token, iOS only). */
+  setPushToken(token: string | null, provider: string): void;
+  /** A notification's string data; resolves whether it was a Dropplink message. */
+  handlePushOpen(data: Object): Promise<boolean>;
   setTrackingEnabled(enabled: boolean): void;
   isTrackingEnabled(): Promise<boolean>;
 

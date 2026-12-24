@@ -30,6 +30,19 @@ RCT_EXTERN_METHOD(identify:(NSString *)userId
 
 RCT_EXTERN_METHOD(logout)
 
+RCT_EXTERN_METHOD(setEmail:(nullable NSString *)email)
+
+RCT_EXTERN_METHOD(setPhone:(nullable NSString *)phone)
+
+RCT_EXTERN_METHOD(setConsent:(NSDictionary *)consent)
+
+RCT_EXTERN_METHOD(setPushToken:(nullable NSString *)token
+                  provider:(NSString *)provider)
+
+RCT_EXTERN_METHOD(handlePushOpen:(NSDictionary *)data
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+
 RCT_EXTERN_METHOD(setTrackingEnabled:(BOOL)enabled)
 
 RCT_EXTERN_METHOD(isTrackingEnabled:(RCTPromiseResolveBlock)resolve

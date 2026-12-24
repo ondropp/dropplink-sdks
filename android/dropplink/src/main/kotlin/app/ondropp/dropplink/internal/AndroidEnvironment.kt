@@ -74,6 +74,14 @@ internal class AndroidEnvironment(
             false
         }
     }
+
+    // NotificationManager rather than androidx's NotificationManagerCompat: the SDK takes no androidx
+    // dependency. Before API 24 there's no per-app switch to read; notifications count as allowed.
+    override fun notificationsEnabled(): Boolean {
+        if (Build.VERSION.SDK_INT < 24) return true
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager
+        return manager?.areNotificationsEnabled() ?: true
+    }
 }
 
 internal fun storageFile(context: Context): File = File(context.noBackupFilesDir, "dropplink.json")
@@ -81,16 +89,21 @@ internal fun storageFile(context: Context): File = File(context.noBackupFilesDir
 internal fun queueFile(context: Context): File = File(context.noBackupFilesDir, "dropplink-queue.json")
 
 /**
- * Calls [onBackground] when the last started activity stops, i.e. the app went to the background.
+ * Calls [onBackground] when the last started activity stops, i.e. the app went to the background, and
+ * [onForeground] when the first one starts again.
  * Counts started activities itself so the SDK needs no androidx.lifecycle dependency. A configuration
  * change (rotation) stops and restarts an activity, so it isn't counted as going to the background.
  * Callbacks arrive on the main thread.
  */
-internal class AppBackgroundWatcher(private val onBackground: () -> Unit) : Application.ActivityLifecycleCallbacks {
+internal class AppBackgroundWatcher(
+    private val onBackground: () -> Unit,
+    private val onForeground: () -> Unit = {},
+) : Application.ActivityLifecycleCallbacks {
     private var started = 0
 
     override fun onActivityStarted(activity: Activity) {
         started++
+        if (started == 1 && !activity.isChangingConfigurations) onForeground()
     }
 
     override fun onActivityStopped(activity: Activity) {
