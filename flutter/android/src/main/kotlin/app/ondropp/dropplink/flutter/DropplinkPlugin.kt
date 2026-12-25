@@ -232,6 +232,7 @@ class DropplinkPlugin :
         // Re-launching from Recents replays the original intent; that link was already handled.
         if (intent != null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
             forwardLink(intent)
+            forwardPushOpen(intent)
         }
     }
 
@@ -246,6 +247,7 @@ class DropplinkPlugin :
 
     override fun onNewIntent(intent: Intent): Boolean {
         forwardLink(intent)
+        forwardPushOpen(intent)
         // Not consumed: other plugins (app_links, uni_links, …) still see the intent.
         return false
     }
@@ -266,6 +268,17 @@ class DropplinkPlugin :
         if (uri.scheme != "http" && uri.scheme != "https") return
         val url = uri.toString()
         if (initialized) Dropplink.handleDeepLink(url) else linksBeforeInit += url
+    }
+
+    /**
+     * A tap on a notification the SDK drew (renderPushes) opens the launcher activity with the push's data as
+     * extras, and never reaches firebase_messaging's onMessageOpenedApp. Records the open and delivers its link.
+     * Not a Dropplink push: nothing happens. The SDK holds the call until initialize() and counts each message
+     * once, so a tap also reported from Dart is not counted twice.
+     */
+    private fun forwardPushOpen(intent: Intent) {
+        if (intent.extras?.containsKey("dropplink_mid") != true) return
+        Dropplink.handlePushOpen(intent)
     }
 
     // endregion
