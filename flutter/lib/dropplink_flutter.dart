@@ -4,4 +4,11 @@
 library;
 
 export 'src/dropplink.dart' show Dropplink;
-export 'src/models.dart' show DropplinkAttribution, DropplinkDeepLink, Revenue;
+export 'src/models.dart'
+    show
+        DropplinkAttribution,
+        DropplinkDeepLink,
+        DropplinkGender,
+        DropplinkProfile,
+        DropplinkProfileField,
+        Revenue;

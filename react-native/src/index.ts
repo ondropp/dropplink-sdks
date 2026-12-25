@@ -7,7 +7,9 @@ export type {
   DeepLinkListener,
   DropplinkConfig,
   EventProps,
+  Gender,
   IdentifyTraits,
+  Profile,
   Revenue,
   Subscription,
 } from './types';

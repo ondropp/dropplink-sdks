@@ -12,6 +12,19 @@ Re-engagement contacts and push (spec section 11, Contacts):
   event queue (after the identify they belong to; consecutive calls merged into one request).
 - The push token is kept across logout and sent again for each new user, with the phone's notification
   permission, re-checked at launch and when the app comes to the foreground.
+- At every launch, when the app includes Firebase Messaging, the SDK reads the current FCM token itself
+  (no Firebase dependency) and sends it when it changed, so a token rotated while the app was closed
+  reaches the server even if the app never forwarded it. Off after the app's `setPushToken(null)` until
+  it sets a token again. Consumer ProGuard rules keep the two Firebase methods it calls.
+- The push token now goes to `POST /v1/push/device` and needs no login: an app without sign-up still gets
+  push. Identify and logout no longer resend it (the server moves the phone between the user and the
+  device); an unchanged token is sent again every 30 days. An app upgraded from the contact-only version
+  registers its token once on the first launch.
+- `setProfile` / `clearProfile`: the logged-in user's name, gender, birth year, city, language and custom
+  fields, with the consent version, for demographics, targeting and `{{user.first_name}}` (docs/user-profiles.md).
+  Sent with the contact queue and merged per field; a call without a consent version is dropped.
+- `setTrackingEnabled(false)` tells the server once that the phone opted out (`{ tracking: false }`): no more
+  broadcasts or journeys, order updates still go. Turning it back on sends the token again.
 - `handlePushOpen(intent)` / `handlePushOpen(data)` reports a tap on a Dropplink notification: it tracks `dropplink_push_open` with the
   message id (once per message per launch) and opens the message's link through the deep link listener
   (spec section 11, Push opens).

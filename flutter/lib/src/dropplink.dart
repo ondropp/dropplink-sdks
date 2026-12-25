@@ -141,11 +141,24 @@ abstract final class Dropplink {
     ),
   );
 
+  /// The logged-in user's profile: name, gender, birth year, city, language
+  /// and custom fields, for demographics, targeting and `{{user.first_name}}`
+  /// in messages. Call after [identify]; only the fields set are sent, merged
+  /// with earlier ones. Needs user profiles turned on for the app in the
+  /// dashboard, and your users' consent (see [DropplinkProfile]).
+  static Future<void> setProfile(DropplinkProfile profile) =>
+      _quietly(() => _channel.setProfile(profile.toMap()));
+
+  /// Removes the logged-in user's whole profile, e.g. when they withdraw
+  /// consent. Call after [identify].
+  static Future<void> clearProfile() => _quietly(() => _channel.clearProfile());
+
   /// This device's FCM token (`FirebaseMessaging.instance.getToken()` and
-  /// `onTokenRefresh`), on Android and iOS. Kept, and sent for whichever user
-  /// is identified, with whether notifications are allowed (checked by the
-  /// native SDK at launch and when the app comes to the foreground). `null`
-  /// removes it.
+  /// `onTokenRefresh`), on Android and iOS. Sent at once, with or without a
+  /// login (an app without accounts still gets push), with whether
+  /// notifications are allowed (checked by the native SDK at launch and when
+  /// the app comes to the foreground); after `identify` the server reaches
+  /// this phone as that user. `null` removes it.
   static Future<void> setPushToken(String? token) =>
       _quietly(() => _channel.setPushToken(token, provider: 'fcm'));
 

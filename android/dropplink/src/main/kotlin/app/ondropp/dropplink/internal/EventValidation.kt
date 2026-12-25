@@ -217,6 +217,56 @@ internal object ContactValidation {
         return value
     }
 
+    private val PROFILE_KEY = Regex("^[a-z][a-z0-9_]{0,39}$")
+    private val LANGUAGE = Regex("^[a-z]{2,3}$")
+    private const val MAX_CUSTOM = 30
+
+    /**
+     * The profile to send (push-plan 4.4, P-5), with unusable fields left out and a debug warning for each, or
+     * `null` when the consent version is missing (then the call is dropped). The server applies the rest
+     * (minors, sensitive keys, the app setting) and says so in its response.
+     */
+    fun profile(fields: org.json.JSONObject, logger: Logger): org.json.JSONObject? {
+        val out = org.json.JSONObject(fields.toString())
+        val version = out.optString("consentVersion", "")
+        if (version.isEmpty() || version.length > MAX_VERSION) {
+            logger.warn("setProfile dropped: consentVersion must be 1-$MAX_VERSION characters")
+            return null
+        }
+        fun dropIf(key: String, bad: Boolean, why: String) {
+            if (bad) {
+                out.remove(key)
+                logger.warn("setProfile: $key left out: $why")
+            }
+        }
+        fun text(key: String, max: Int) {
+            val v = out.opt(key)
+            if (v is String) dropIf(key, v.isEmpty() || v.length > max, "1-$max characters")
+        }
+        text("name", 100)
+        text("city", 80)
+        (out.opt("language") as? String)?.let { dropIf("language", !LANGUAGE.matches(it), "an ISO 639 code such as hi") }
+        (out.opt("birthYear") as? Int)?.let { dropIf("birthYear", it !in 1900..2100, "a year such as 1994") }
+        val custom = out.optJSONObject("custom")
+        if (custom != null) {
+            for (key in custom.keys().asSequence().toList()) {
+                val v = custom.get(key)
+                val ok = PROFILE_KEY.matches(key) && (v == org.json.JSONObject.NULL || v is Boolean || v is Number || (v is String && v.length <= 256))
+                if (!ok) {
+                    custom.remove(key)
+                    logger.warn("setProfile: custom.$key left out: keys are snake_case (up to 40), values text (up to 256), numbers or booleans")
+                }
+            }
+            if (custom.length() > MAX_CUSTOM) {
+                logger.warn("setProfile: at most $MAX_CUSTOM custom fields; custom left out")
+                out.remove("custom")
+            } else if (custom.length() == 0) {
+                out.remove("custom")
+            }
+        }
+        return out
+    }
+
     fun tokenOk(token: String, logger: Logger): Boolean {
         if (token.length in MIN_TOKEN..MAX_TOKEN) return true
         logger.warn("setPushToken dropped: a push token is $MIN_TOKEN-$MAX_TOKEN characters")

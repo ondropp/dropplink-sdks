@@ -133,6 +133,13 @@ internal class FakeEnvironment(
     var notifications = true
     override fun notificationsEnabled() = notifications
 
+    var firebaseToken: String? = null
+    var firebaseTokenReads = 0
+    override fun firebasePushToken(): String? {
+        firebaseTokenReads++
+        return firebaseToken
+    }
+
     val openedInBrowser = mutableListOf<String>()
     override fun openInBrowser(url: String): Boolean {
         openedInBrowser += url

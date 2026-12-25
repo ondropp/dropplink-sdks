@@ -37,6 +37,12 @@ export interface Spec extends TurboModule {
   setPhone(phone: string | null): void;
   /** Only the keys given are sent: `email`, `sms`, `whatsapp` (booleans), `version` (string). */
   setConsent(consent: Object): void;
+  /**
+   * `consentVersion`, `name`, `gender`, `birthYear`, `city`, `language`, `custom` (values set),
+   * `remove` (built-in field names to clear), `removeCustom` (custom keys to clear).
+   */
+  setProfile(profile: Object): void;
+  clearProfile(): void;
   /** `provider` is `fcm` or `apns` (hex token, iOS only). */
   setPushToken(token: string | null, provider: string): void;
   /** A notification's string data; resolves whether it was a Dropplink message. */

@@ -8,6 +8,7 @@ import android.os.Looper
 import android.util.Log
 import app.ondropp.dropplink.Dropplink
 import app.ondropp.dropplink.DropplinkConfig
+import app.ondropp.dropplink.DropplinkProfile
 import app.ondropp.dropplink.Revenue
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
@@ -106,6 +107,14 @@ class DropplinkPlugin :
                     call.argument<Boolean>("whatsapp"),
                     call.argument<String>("version"),
                 )
+                result.success(null)
+            }
+            "setProfile" -> {
+                profile(call.arguments as? Map<*, *>)?.let { Dropplink.setProfile(it) }
+                result.success(null)
+            }
+            "clearProfile" -> {
+                Dropplink.clearProfile()
                 result.success(null)
             }
             "setPushToken" -> {
@@ -262,6 +271,35 @@ class DropplinkPlugin :
     } catch (e: Exception) {
         Log.w(TAG, "Couldn't read $META_AUTO_HANDLE_LINKS; forwarding App Links automatically", e)
         true
+    }
+
+    /** Builds the native profile from DropplinkProfile.toMap(); null without a consent version. */
+    private fun profile(map: Map<*, *>?): DropplinkProfile? {
+        val version = map?.get("consentVersion") as? String ?: return null
+        val b = DropplinkProfile.Builder(version)
+        (map["name"] as? String)?.let { b.name(it) }
+        (map["gender"] as? String)?.let { wire -> DropplinkProfile.Gender.values().firstOrNull { it.name.lowercase() == wire }?.let { b.gender(it) } }
+        (map["birthYear"] as? Number)?.let { b.birthYear(it.toInt()) }
+        (map["city"] as? String)?.let { b.city(it) }
+        (map["language"] as? String)?.let { b.language(it) }
+        (map["custom"] as? Map<*, *>)?.forEach { (k, v) ->
+            val key = k as? String ?: return@forEach
+            when (v) {
+                is Boolean -> b.custom(key, v)
+                is Number -> b.custom(key, v)
+                is String -> b.custom(key, v)
+            }
+        }
+        (map["remove"] as? List<*>)?.forEach { wire ->
+            DropplinkProfile.Field.values().firstOrNull { it.wireName() == wire }?.let { b.remove(it) }
+        }
+        (map["removeCustom"] as? List<*>)?.forEach { (it as? String)?.let { k -> b.removeCustom(k) } }
+        return b.build()
+    }
+
+    private fun DropplinkProfile.Field.wireName(): String = when (this) {
+        DropplinkProfile.Field.BIRTH_YEAR -> "birthYear"
+        else -> name.lowercase()
     }
 
     private companion object {

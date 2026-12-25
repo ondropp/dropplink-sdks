@@ -14,6 +14,7 @@ struct EventQueue: Equatable {
         case events([QueuedEvent])
         case identify(QueuedIdentify)
         case contact(QueuedContact)
+        case pushDevice(QueuedPushDevice)
     }
 
     enum AppendResult: Equatable {
@@ -59,6 +60,17 @@ struct EventQueue: Equatable {
     var pushSent: String? {
         get { file.pushSent }
         set { file.pushSent = newValue }
+    }
+
+    var pushSentAt: Int64? {
+        get { file.pushSentAt }
+        set { file.pushSentAt = newValue }
+    }
+
+    /// The app removed its token (`setPushToken(nil)`): don't pick one up from Firebase.
+    var pushAutoOff: Bool {
+        get { file.pushAutoOff ?? false }
+        set { file.pushAutoOff = newValue ? true : nil }
     }
 
     /// Approximate size of the file: items plus separators and the envelope.
@@ -107,6 +119,16 @@ struct EventQueue: Equatable {
         }
     }
 
+    /// Queues the device's push state, replacing one still waiting (only the latest matters).
+    mutating func append(_ device: QueuedPushDevice) {
+        var index = 0
+        while index < file.items.count {
+            if case .pushDevice = file.items[index] { remove(at: index) } else { index += 1 }
+        }
+        let item = QueueItem.pushDevice(device)
+        insert(item, size: Self.encodedSize(item))
+    }
+
     /// Drops events more than 7 days old, which the server rejects. Returns how many.
     mutating func prune(now: Date) -> Int {
         let oldest = Int64(now.timeIntervalSince1970 - Self.maxAge)
@@ -128,6 +150,7 @@ struct EventQueue: Equatable {
         guard let first = file.items.first else { return nil }
         if case .identify(let identify) = first { return .identify(identify) }
         if case .contact(let contact) = first { return .contact(contact) }
+        if case .pushDevice(let device) = first { return .pushDevice(device) }
         var events: [QueuedEvent] = []
         var bytes = 64
         for (item, size) in zip(file.items, sizes) {
@@ -164,13 +187,29 @@ struct EventQueue: Equatable {
         remove(at: 0)
     }
 
+    /// Removes the push device update that was sent, if it's still at the head.
+    mutating func removePushDevice(_ device: QueuedPushDevice) {
+        guard file.items.first == .pushDevice(device) else { return }
+        remove(at: 0)
+    }
+
+    /// Only a tracking-off notice is waiting: it may go while tracking is off.
+    var onlyTrackingOff: Bool {
+        !file.items.isEmpty && file.items.allSatisfy { item in
+            if case .pushDevice(let device) = item { return device.trackingOff }
+            return false
+        }
+    }
+
     /// `setTrackingEnabled(false)`: everything goes but the push token.
     mutating func removeAll() {
         let token = file.pushToken
         let provider = file.pushProvider
+        let autoOff = file.pushAutoOff
         self = EventQueue()
         file.pushToken = token
         file.pushProvider = provider
+        file.pushAutoOff = autoOff
     }
 
     private mutating func insert(_ item: QueueItem, size: Int) {

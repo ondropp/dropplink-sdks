@@ -219,13 +219,15 @@ confirmed, and use `track` in the app for the funnel (views, add to cart, checko
 
 ## Re-engagement: contacts and push
 
-For push and email campaigns, tell Dropplink how to reach the logged-in user:
+For push and email campaigns, tell Dropplink how to reach your users. Push works with or without a login:
 
 ```ts
 Dropplink.identify(user.id);
 Dropplink.setEmail(user.email);
 Dropplink.setPhone(user.phoneE164);
 Dropplink.setConsent({ email: marketingEmails, whatsapp: whatsappOptIn, version: '2026-12-01' });
+// Optional, for demographics and "Hi {{user.first_name}}" (turn user profiles on first: docs/user-profiles.md)
+Dropplink.setProfile({ consentVersion: '2026-12-01', name: user.name, city: user.city });
 
 // FCM token (@react-native-firebase/messaging), on Android and iOS
 messaging().getToken().then(Dropplink.setPushToken);
@@ -243,8 +245,16 @@ messaging().getInitialNotification().then((m) => m && Dropplink.handlePushOpen(m
 It records the open, which the message's report counts, and sends the message's link to your deep link
 listener. It returns `false` for notifications Dropplink didn't send, so you can handle your own.
 
-- Call them after `identify`: contacts belong to a user. Before it, they're dropped with a debug log; a
-  push token is kept and sent once a user is identified, and again after every new `identify`.
+- **Token changes are picked up at launch.** If your app includes Firebase Messaging, the SDK reads the
+  current FCM token itself every time the app starts and sends it when it changed (the native SDKs do this, on Android and iOS). Forwarding
+  refreshes yourself is still recommended, so a token that changes while the app is open reaches us
+  straight away. `setPushToken(null)` (say, the user turned notifications off in your app) also stops the
+  launch pickup until you set a token again.
+- Call the contact calls (`setEmail`, `setPhone`, `setConsent`, `setProfile`) after `identify`: contacts belong to a user.
+  Before it, they're dropped with a debug log.
+- **The push token needs no login.** `setPushToken` sends it at once, so an app without sign-up still gets
+  broadcasts. After `identify` the same phone is reached as that user (never twice); after `logout` it is
+  a device on its own again. The SDK also sends an unchanged token once a month.
 - `null` removes a value. A burst of calls is sent as one request.
 - Consent: pass only the channels the user saw a choice for. Push needs no consent call: it follows the
   phone's notification permission, which the SDK checks at launch and when the app comes to the
@@ -252,7 +262,8 @@ listener. It returns `false` for notifications Dropplink didn't send, so you can
   your server can (`PUT /v1/s2s/contacts/:userId`).
 - Unlike `identify`'s traits, the email and phone are sent in plain text (Dropplink encrypts them) and wait
   in the queue file until sent. Never logged.
-- `setTrackingEnabled(false)` stops these calls too.
+- `setTrackingEnabled(false)` stops these calls too, and tells Dropplink once that this phone opted out: it gets
+  no broadcasts or journeys, but order updates sent as transactional messages still arrive.
 
 ## Privacy
 

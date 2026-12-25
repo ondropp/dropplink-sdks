@@ -1,0 +1,15 @@
+{
+  "installId": "8f14e45f-ceea-4e7a-9b6b-2f6a1c0d9e21",
+  "profile": {
+    "name": "Priya Sharma",
+    "gender": "female",
+    "birthYear": 1994,
+    "city": "Pune",
+    "language": "hi",
+    "custom": {
+      "tier": "gold",
+      "orders": 12
+    },
+    "consentVersion": "2026-12-01"
+  }
+}

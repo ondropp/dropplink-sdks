@@ -13,4 +13,10 @@ internal interface Environment {
 
     /** Whether the phone shows this app's notifications now. */
     fun notificationsEnabled(): Boolean
+
+    /**
+     * The app's current FCM token when the app includes Firebase Messaging, read without depending on it.
+     * Blocks the calling (background) thread. `null` when Firebase is absent, not set up, or failed.
+     */
+    fun firebasePushToken(): String?
 }

@@ -81,6 +81,12 @@ public final class DropplinkPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
             Dropplink.setConsent(email: args["email"] as? Bool, sms: args["sms"] as? Bool,
                                  whatsapp: args["whatsapp"] as? Bool, version: args["version"] as? String)
             result(nil)
+        case "setProfile":
+            if let profile = Self.profile(args) { Dropplink.setProfile(profile) }
+            result(nil)
+        case "clearProfile":
+            Dropplink.clearProfile()
+            result(nil)
         case "setPushToken":
             let token = args["token"] as? String
             if args["provider"] as? String == "apns" {
@@ -134,6 +140,31 @@ public final class DropplinkPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
         if CFGetTypeID(number) == CFBooleanGetTypeID() { return number.boolValue }
         if CFNumberIsFloatType(number) { return number.doubleValue }
         return number.intValue
+    }
+
+    /// Builds the native profile from DropplinkProfile.toMap(); nil without a consent version.
+    static func profile(_ args: [String: Any]) -> DropplinkProfile? {
+        guard let version = args["consentVersion"] as? String else { return nil }
+        var custom: [String: DropplinkProfile.CustomValue] = [:]
+        for (key, raw) in args["custom"] as? [String: Any] ?? [:] {
+            switch propValue(raw) {
+            case let v as Bool: custom[key] = .bool(v)
+            case let v as Int: custom[key] = .integer(v)
+            case let v as Double: custom[key] = .number(v)
+            case let v as String: custom[key] = .text(v)
+            default: break
+            }
+        }
+        return DropplinkProfile(
+            consentVersion: version,
+            name: args["name"] as? String,
+            gender: (args["gender"] as? String).flatMap(DropplinkProfile.Gender.init(rawValue:)),
+            birthYear: (args["birthYear"] as? NSNumber)?.intValue,
+            city: args["city"] as? String,
+            language: args["language"] as? String,
+            custom: custom,
+            remove: Set((args["remove"] as? [String] ?? []).compactMap(DropplinkProfile.Field.init(rawValue:))),
+            removeCustom: Set(args["removeCustom"] as? [String] ?? []))
     }
 
     private func initialize(_ args: [String: Any], result: @escaping FlutterResult) {

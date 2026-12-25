@@ -42,6 +42,7 @@
     },
     "timezone": "Asia/Kolkata",
     "locale": "en-IN",
+    "profile": null,
     "updatedAt": "2026-12-23T10:00:00.000Z"
   },
   "warnings": []

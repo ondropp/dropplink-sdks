@@ -101,6 +101,20 @@ final class Flag: @unchecked Sendable {
 }
 
 /// A clock tests move by hand.
+/// A value tests change while the code under test reads it from another thread.
+final class Box<Value>: @unchecked Sendable {
+    // @unchecked: all state is guarded by `lock`.
+    private let lock = NSLock()
+    private var current: Value
+
+    init(_ value: Value) { current = value }
+
+    var value: Value {
+        get { lock.lock(); defer { lock.unlock() }; return current }
+        set { lock.lock(); defer { lock.unlock() }; current = newValue }
+    }
+}
+
 final class TestClock: @unchecked Sendable {
     // @unchecked: all state is guarded by `lock`.
     private let lock = NSLock()
@@ -188,6 +202,8 @@ struct TestHarness {
     let core: DropplinkCore
     let queue = DispatchQueue(label: "dropplink.tests.delivery")
     let notifications = Flag(true)
+    /// What Firebase Messaging would return (`nil`: the app doesn't include it).
+    let firebaseToken = Box<String?>(nil)
 
     /// The contract fixture's key (`init/request.ios.json`); tests never touch the real Keychain.
     static let reinstallKey = "5f2c9a7e-1b3d-4e6f-8a0b-2c4d6e8f0a1b"
@@ -208,6 +224,7 @@ struct TestHarness {
         let sleeps = sleeps
         let logs = logs
         let notifications = notifications
+        let firebaseToken = firebaseToken
         core = DropplinkCore(environment: .init(
             http: http,
             storage: storage,
@@ -221,7 +238,8 @@ struct TestHarness {
             random: { 0.5 }, // no jitter
             deliveryQueue: queue,
             logSink: { _, line in logs.append(line) },
-            notificationsEnabled: { notifications.value }
+            notificationsEnabled: { notifications.value },
+            firebasePushToken: { firebaseToken.value }
         ))
     }
 

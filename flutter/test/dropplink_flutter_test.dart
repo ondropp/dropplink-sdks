@@ -363,6 +363,34 @@ void main() {
       expect(calls[5].arguments, {'token': null, 'provider': 'apns'});
     });
 
+    test(
+      'setProfile sends only the fields set; clearProfile removes it',
+      () async {
+        await Dropplink.setProfile(
+          const DropplinkProfile(
+            consentVersion: '2026-12-01',
+            name: 'Priya Sharma',
+            gender: DropplinkGender.nonBinary,
+            birthYear: 1994,
+            custom: {'tier': 'gold', 'orders': 12},
+            remove: {DropplinkProfileField.city},
+            removeCustom: {'old'},
+          ),
+        );
+        await Dropplink.clearProfile();
+        expect(calls.map((c) => c.method), ['setProfile', 'clearProfile']);
+        expect(calls[0].arguments, {
+          'consentVersion': '2026-12-01',
+          'name': 'Priya Sharma',
+          'gender': 'non_binary',
+          'birthYear': 1994,
+          'custom': {'tier': 'gold', 'orders': 12},
+          'remove': ['city'],
+          'removeCustom': ['old'],
+        });
+      },
+    );
+
     test('do not throw when the native call fails', () async {
       messenger.setMockMethodCallHandler(methods, (call) async {
         throw PlatformException(code: 'oops');

@@ -1,0 +1,62 @@
+{
+  "contact": {
+    "userId": "u_123",
+    "email": "p••••@example.com",
+    "phone": "+91••••••3210",
+    "pushDevices": 1,
+    "consent": {
+      "push": {
+        "status": "granted",
+        "source": "os_permission",
+        "detail": null,
+        "at": "2026-12-23T10:00:00.000Z",
+        "version": null
+      },
+      "email": {
+        "status": "granted",
+        "source": "sdk",
+        "detail": null,
+        "at": "2026-12-23T10:00:00.000Z",
+        "version": "2026-12-01"
+      },
+      "sms": {
+        "status": "denied",
+        "source": "sdk",
+        "detail": null,
+        "at": "2026-12-23T10:00:00.000Z",
+        "version": "2026-12-01"
+      },
+      "whatsapp": {
+        "status": "granted",
+        "source": "sdk",
+        "detail": null,
+        "at": "2026-12-23T10:00:00.000Z",
+        "version": "2026-12-01"
+      }
+    },
+    "reachable": {
+      "push": true,
+      "email": true,
+      "sms": false,
+      "whatsapp": true
+    },
+    "timezone": "Asia/Kolkata",
+    "locale": "en-IN",
+    "profile": {
+      "name": "P•••",
+      "gender": "female",
+      "birthYear": 1994,
+      "ageBand": "25-34",
+      "city": "Pune",
+      "language": "hi",
+      "custom": {
+        "tier": "gold",
+        "orders": 12
+      },
+      "consentVersion": "2026-12-01",
+      "updatedAt": "2026-12-23T10:00:00.000Z"
+    },
+    "updatedAt": "2026-12-23T10:00:00.000Z"
+  },
+  "warnings": []
+}

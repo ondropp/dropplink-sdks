@@ -23,6 +23,8 @@ final class EventPipeline: @unchecked Sendable {
     }
 
     static let debounceDelay: TimeInterval = 1
+    /// An unchanged push token is sent again after 30 days, so the server can tell a live token from a stale one.
+    static let pushResendSeconds: Int64 = 30 * 24 * 3600
 
     private let storage: Storage
     private let store: QueueFileStore
@@ -30,6 +32,7 @@ final class EventPipeline: @unchecked Sendable {
     private let now: @Sendable () -> Date
     private let random: @Sendable () -> Double
     private let notificationsEnabled: @Sendable () async -> Bool
+    private let firebasePushToken: @Sendable () -> String?
     /// Serial: applies queued entries and writes the file, in call order.
     private let workQueue = DispatchQueue(label: "app.ondropp.dropplink.events", qos: .utility)
     private let lock = NSLock()
@@ -57,6 +60,7 @@ final class EventPipeline: @unchecked Sendable {
     init(storage: Storage, store: QueueFileStore, scheduler: Scheduler,
          now: @escaping @Sendable () -> Date, random: @escaping @Sendable () -> Double,
          notificationsEnabled: @escaping @Sendable () async -> Bool = { true },
+         firebasePushToken: @escaping @Sendable () -> String? = { nil },
          logSink: (@Sendable (Log.Level, String) -> Void)?) {
         self.storage = storage
         self.store = store
@@ -64,6 +68,7 @@ final class EventPipeline: @unchecked Sendable {
         self.now = now
         self.random = random
         self.notificationsEnabled = notificationsEnabled
+        self.firebasePushToken = firebasePushToken
         self.log = Log(enabled: false, sink: logSink)
     }
 
@@ -84,9 +89,37 @@ final class EventPipeline: @unchecked Sendable {
     @discardableResult
     func initDidSucceed() -> Task<Void, Never>? {
         lock.locked { initSucceeded = true }
-        // The permission may have changed while the app was closed.
-        syncPush()
+        // The token may have been rotated, and the permission changed, while the app was closed.
+        pickUpFirebaseToken()
         return flush(.initialized)
+    }
+
+    /// Once per launch: when the app includes Firebase Messaging, keeps its current FCM token if it differs
+    /// from the stored one, so a rotated token reaches the server even if the app never calls
+    /// `setPushToken`. Skipped after the app's `setPushToken(nil)`, and when the app gave an APNs token
+    /// (it sends through APNs directly; an FCM token as well would mean two notifications). Then syncs.
+    @discardableResult
+    func pickUpFirebaseToken() -> Task<Void, Never> {
+        let token = firebasePushToken()
+        return Task.detached(priority: .utility) { [self] in
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                workQueue.async { [self] in
+                    let picked: Bool = lock.locked {
+                        loadQueueIfNeeded()
+                        guard let token, ContactValidation.tokenLength.contains(token.utf8.count),
+                              !queue.pushAutoOff, queue.pushProvider != "apns", queue.pushToken != token
+                        else { return false }
+                        queue.pushToken = token
+                        queue.pushProvider = "fcm"
+                        persist()
+                        return true
+                    }
+                    if picked { currentLog.info("push token picked up from Firebase Messaging") }
+                    done.resume()
+                }
+            }
+            await syncPush().value
+        }
     }
 
     /// The key is unusable (`invalid_key`, `platform_mismatch`): send nothing more this launch.
@@ -105,20 +138,29 @@ final class EventPipeline: @unchecked Sendable {
     var isTrackingEnabled: Bool { storage.trackingEnabled }
 
     func setTrackingEnabled(_ enabled: Bool) {
+        let changed = storage.trackingEnabled != enabled
         storage.trackingEnabled = enabled
         currentLog.info(enabled ? "tracking enabled" : "tracking disabled; event queue cleared")
-        guard !enabled else { return }
+        guard !enabled else {
+            syncPush() // the kept token goes at once
+            return
+        }
         // On the work queue, after any entry handed over before this call, so those are cleared too.
         workQueue.async { [self] in
-            lock.locked {
+            let notify: Bool = lock.locked {
                 loadQueueIfNeeded()
                 queue.removeAll()
                 debounceWork?.cancel()
                 debounceWork = nil
                 retryWork?.cancel()
                 retryWork = nil
+                // The server keeps the token but stops marketing to this phone (P-3); order updates still go.
+                let notify = changed && queue.pushToken != nil
+                if notify { queue.append(QueuedPushDevice(push: nil, trackingOff: true)) }
                 persist()
+                return notify
             }
+            if notify { scheduleDebouncedFlush() }
         }
     }
 
@@ -190,8 +232,7 @@ final class EventPipeline: @unchecked Sendable {
                 if let userId = identify.userId, userId == queue.lastUserId { return false }
                 queue.append(identify)
                 queue.lastUserId = identify.userId
-                // The server detaches this device's push tokens from the previous user.
-                queue.pushSent = nil
+                // The device's token stays: the server moves it between the user and the device.
                 persist()
                 return true
             }
@@ -200,8 +241,6 @@ final class EventPipeline: @unchecked Sendable {
                 return
             }
             log.info(identify.userId.map { "identify \($0) queued" } ?? "logout queued")
-            // The server moved this device's push token off the previous user: send it for this one.
-            if identify.userId != nil { syncPush() }
             scheduleDebouncedFlush()
         }
     }
@@ -242,6 +281,22 @@ final class EventPipeline: @unchecked Sendable {
         enqueueContact(QueuedContact(consent: consent, consentVersion: ContactValidation.version(version)), call: "setConsent")
     }
 
+    /// The user's profile (P-5), merged with what was set before.
+    func setProfile(_ profile: DropplinkProfile) {
+        let (queued, problems) = ContactValidation.profile(profile)
+        for problem in problems { currentLog.info("setProfile: \(problem)") }
+        guard let queued else {
+            currentLog.info("setProfile dropped")
+            return
+        }
+        enqueueContact(QueuedContact(profile: .set(queued)), call: "setProfile")
+    }
+
+    /// Removes the whole profile (the user withdrew consent).
+    func clearProfile() {
+        enqueueContact(QueuedContact(profile: .remove), call: "clearProfile")
+    }
+
     /// `provider` is `fcm` or `apns`; a `nil` token removes it.
     func setPushToken(_ token: String?, provider: String) {
         if let token, !ContactValidation.tokenLength.contains(token.utf8.count) {
@@ -256,13 +311,16 @@ final class EventPipeline: @unchecked Sendable {
                     queue.pushToken = nil
                     queue.pushProvider = nil
                     queue.pushSent = nil
-                    let identified = had && storage.trackingEnabled && queue.lastUserId != nil
-                    if identified { queue.append(QueuedContact(push: .remove)) }
+                    queue.pushSentAt = nil
+                    queue.pushAutoOff = true
+                    let removed = had && storage.trackingEnabled
+                    if removed { queue.append(QueuedPushDevice(push: nil)) }
                     persist()
-                    return identified
+                    return removed
                 }
                 queue.pushToken = token
                 queue.pushProvider = provider
+                queue.pushAutoOff = false
                 persist()
                 return false
             }
@@ -275,8 +333,9 @@ final class EventPipeline: @unchecked Sendable {
         }
     }
 
-    /// Reads the notification permission, then queues the push token for the identified user when the
-    /// token or the permission differs from what was last queued for them. Returns the task (tests await it).
+    /// Reads the notification permission, then queues the push token (`/v1/push/device`, no login needed) when
+    /// the token or the permission differs from what was last queued, or that was a month ago. Returns the task
+    /// (tests await it).
     @discardableResult
     func syncPush() -> Task<Void, Never> {
         Task.detached(priority: .utility) { [self] in
@@ -285,12 +344,16 @@ final class EventPipeline: @unchecked Sendable {
                 workQueue.async { [self] in
                     let queued: Bool = lock.locked {
                         loadQueueIfNeeded()
-                        guard storage.trackingEnabled, queue.lastUserId != nil, let token = queue.pushToken else { return false }
+                        guard storage.trackingEnabled, let token = queue.pushToken else { return false }
                         let provider = queue.pushProvider ?? "fcm"
-                        let key = "\(provider):\(token)|\(permission)"
-                        guard queue.pushSent != key else { return false }
-                        queue.append(QueuedContact(push: .set(.init(token: token, provider: provider, permission: permission))))
+                        // "d:": the device endpoint. An SDK upgraded from the contact-only version sends its token once more.
+                        let key = "d:\(provider):\(token)|\(permission)"
+                        let nowSeconds = Int64(now().timeIntervalSince1970)
+                        let fresh = nowSeconds - (queue.pushSentAt ?? 0) < EventPipeline.pushResendSeconds
+                        guard queue.pushSent != key || !fresh else { return false }
+                        queue.append(QueuedPushDevice(push: .init(token: token, provider: provider, permission: permission)))
                         queue.pushSent = key
+                        queue.pushSentAt = nowSeconds
                         persist()
                         return true
                     }
@@ -366,7 +429,10 @@ final class EventPipeline: @unchecked Sendable {
 
     /// Call with `lock` held.
     private var canSend: Bool {
-        initSucceeded && !stoppedUntilNextLaunch && api != nil && installId != nil && storage.trackingEnabled
+        guard initSucceeded, !stoppedUntilNextLaunch, api != nil, installId != nil else { return false }
+        if storage.trackingEnabled { return true }
+        loadQueueIfNeeded()
+        return queue.onlyTrackingOff
     }
 
     private func scheduleDebouncedFlush() {
@@ -466,6 +532,8 @@ final class EventPipeline: @unchecked Sendable {
                         log.info("contact: \(warning.code) (\(warning.channel)): \(warning.message)")
                     }
                 }
+            case .pushDevice(let device):
+                log.info(device.trackingOff ? "tracking off sent: no marketing to this phone" : device.push == nil ? "push token removal sent" : "push token sent")
             case .events:
                 logEventsResponse(attempt.body, log: log)
             }
@@ -521,6 +589,7 @@ final class EventPipeline: @unchecked Sendable {
             case .events(let events): queue.removeEvents(Set(events.map(\.eventId)))
             case .identify(let identify): queue.removeIdentify(identify)
             case .contact(let contact): queue.removeContact(contact)
+            case .pushDevice(let device): queue.removePushDevice(device)
             }
             persist()
         }
@@ -532,6 +601,7 @@ final class EventPipeline: @unchecked Sendable {
         case .events(let events): return try? encoder.encode(EventsRequest(installId: installId, events: events))
         case .identify(let identify): return try? encoder.encode(IdentifyRequest(installId: installId, identify: identify))
         case .contact(let contact): return try? encoder.encode(ContactRequest(installId: installId, contact: contact))
+        case .pushDevice(let device): return try? encoder.encode(PushDeviceRequest(installId: installId, device: device))
         }
     }
 
@@ -632,6 +702,7 @@ extension EventQueue.Batch {
         case .events: return "v1/events"
         case .identify: return "v1/identify"
         case .contact: return "v1/contact"
+        case .pushDevice: return "v1/push/device"
         }
     }
 
@@ -641,6 +712,7 @@ extension EventQueue.Batch {
         case .events(let events): return "batch of \(events.count) event(s)"
         case .identify(let identify): return identify.userId.map { "identify \($0)" } ?? "logout"
         case .contact(let contact): return "contact update (\(contact.fieldNames))"
+        case .pushDevice(let device): return device.trackingOff ? "tracking off" : device.push == nil ? "push token removal" : "push token update"
         }
     }
 }

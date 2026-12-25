@@ -35,6 +35,8 @@ RCT_EXTERN_METHOD(setEmail:(nullable NSString *)email)
 RCT_EXTERN_METHOD(setPhone:(nullable NSString *)phone)
 
 RCT_EXTERN_METHOD(setConsent:(NSDictionary *)consent)
+RCT_EXTERN_METHOD(setProfile:(NSDictionary *)profile)
+RCT_EXTERN_METHOD(clearProfile)
 
 RCT_EXTERN_METHOD(setPushToken:(nullable NSString *)token
                   provider:(NSString *)provider)

@@ -58,7 +58,6 @@ export type Revenue = {
   orderId?: string;
 };
 
-/** Optional traits for {@link Dropplink.identify}. Hashed (SHA-256) on the device before sending. */
 /** What the user chose on the app's consent screen; only the channels the user saw a choice for. */
 export type Consent = {
   email?: boolean;
@@ -68,6 +67,33 @@ export type Consent = {
   version?: string;
 };
 
+export type Gender = 'female' | 'male' | 'non_binary' | 'other' | 'prefer_not_to_say';
+
+/**
+ * What you know about the logged-in user, for demographics, targeting and personalised messages
+ * (`{{user.first_name}}`) on every channel. Only the keys given are sent; `null` removes a field.
+ *
+ * You collect this data and your users' consent to it, and you are responsible for both. Turn user
+ * profiles on for the app in the Dropplink dashboard first; until then the server ignores them. Never
+ * send profiles of users under 18, and never sensitive data (health, religion, caste, sexuality,
+ * politics, ID or bank numbers) in custom fields.
+ */
+export type Profile = {
+  /** The consent text the user agreed to, e.g. `'2026-12-01'`: required. */
+  consentVersion: string;
+  /** Stored encrypted, shown masked. */
+  name?: string | null;
+  gender?: Gender | null;
+  /** The year only, never a full date of birth. */
+  birthYear?: number | null;
+  city?: string | null;
+  /** ISO 639-1 code, e.g. `'hi'`. */
+  language?: string | null;
+  /** Up to 30 per user; keys snake_case. `null` removes one. */
+  custom?: Record<string, string | number | boolean | null>;
+};
+
+/** Optional traits for {@link Dropplink.identify}. Hashed (SHA-256) on the device before sending. */
 export type IdentifyTraits = {
   email?: string;
   /** E.164, e.g. `+919812345678`. */

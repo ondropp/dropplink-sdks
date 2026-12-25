@@ -54,7 +54,8 @@ Names are the same on every platform, adapted to the language's conventions.
 | `logout()` | Unlinks the user (`/v1/identify` with `userId: null`). Events after it carry no user. |
 | `setEmail(email)` / `setPhone(phone)` | The logged-in user's email / phone for re-engagement messages (section 11, Contacts). `null` removes it. Needs `identify` first. |
 | `setConsent(email?, sms?, whatsapp?, version?)` | What the user chose on the app's consent screen, per channel. Only pass the channels the user saw a choice for. `version` names the consent text. |
-| `setPushToken(token)` | This device's push token (FCM on Android; APNs or FCM on iOS). `null` removes it. Stored, sent for the identified user, sent again after every `identify`, and with the phone's notification permission, which the SDK checks itself. |
+| `setProfile(profile)` / `clearProfile()` | The logged-in user's profile (name, gender, birth year, city, language, custom; `consentVersion` required), merged with earlier ones; `clearProfile` removes it (section 11, Contacts). Needs `identify` first. [user-profiles.md](./user-profiles.md). |
+| `setPushToken(token)` | This device's push token (FCM on Android; APNs or FCM on iOS). `null` removes it. Stored, sent for the identified user, sent again after every `identify`, and with the phone's notification permission, which the SDK checks itself. When the app includes Firebase Messaging, the SDK also reads the FCM token itself at every launch (Contacts and push, "Launch pickup"). |
 | `handlePushOpen(data)` | A tap on a notification, with its payload. For a Dropplink message it tracks `dropplink_push_open` and opens the message's link (section 11, Push opens). Returns whether the notification was Dropplink's. |
 | `setTrackingEnabled(enabled)` | `false` clears the queue and stops events and identify, persisted across launches (for consent). Install attribution and deep links keep working. Default `true`. |
 | `isTrackingEnabled()` | The current setting. |
@@ -332,14 +333,18 @@ phone is the whole value, after removing spaces, `(`, `)`, `.` and `-`, matching
 
 ### Contacts and push (Engage)
 
-Server side: `POST /v1/contact` in
+Server side: `POST /v1/contact` and `POST /v1/push/device` in
 [`dropp-attribution` docs/api/sdk-api.md](../../dropp-attribution/docs/api/sdk-api.md). Contacts belong to
-the identified user, so a contact call before `identify` (no `lastUserId`) is dropped with a debug log; a
-push token is kept and sent once a user is identified.
+the identified user, so a contact call before `identify` (no `lastUserId`) is dropped with a debug log. The
+push token belongs to the device and needs no login (push-plan section 4.1): an app without accounts still
+gets push, and after `identify` the server reaches the phone as that user.
 
 - Each call appends a `contact` entry to the queue, after the identify it belongs to. When the last entry
   in the queue is already a `contact`, the new fields are merged into it instead (later values win;
-  `consent` is merged per channel), so a burst of calls sends one request.
+  `consent` is merged per channel, `profile` per field and its `custom` per key), so a burst of calls sends one request.
+- `profile` (push-plan 4.4, P-5): dropped with a debug log without a 1–64 character `consentVersion`; a field that
+  breaks the rules in [user-profiles.md](./user-profiles.md#fields) is left out with a debug log, the rest sent.
+  `clearProfile` sends `"profile": null`. Minors, sensitive keys and the app setting are the server's job.
 - An entry holds only the fields the app set: absent means "leave as it is", `null` means "remove".
 - `email`: trimmed, lower-cased; must match `^[^\s@]+@[^\s@]+\.[^\s@]{2,}$` and be at most 254 chars, else
   the call is dropped with a debug log. `phone`: spaces, `-`, `(`, `)` and `.` removed; must then match
@@ -349,19 +354,39 @@ push token is kept and sent once a user is identified.
   queue file, in the app's private no-backup storage, until sent. Never logged.
 - **Push.** The token (16–4096 chars, else dropped) is kept in the queue file's metadata (`pushToken`,
   `pushProvider`: `fcm` or `apns`, the APNs token as lower-case hex),
-  across logout and `setTrackingEnabled(false)`. A `push` field `{ token, provider, permission }` is
-  queued when the token or the permission differs from the last one queued for this user (`pushSent`), and
-  only while a user is identified. `permission` is whether the phone shows notifications now (Android:
-  `NotificationManager.areNotificationsEnabled()`, API 24+, else `true`; iOS: authorization `authorized`, `provisional` or
-  `ephemeral`). The SDK checks it after every successful init and whenever the app comes to the
-  foreground. Every queued identify and logout clears `pushSent` (the server detaches the device's tokens
-  from the previous user), so the token is queued again for the next user. `setPushToken(null)` queues
-  `push: null` when a user is identified and forgets the token.
+  across logout and `setTrackingEnabled(false)`. A `push_device` entry `{ push: { token, provider,
+  permission } }` is queued, logged in or not, when the token or the permission differs from the last one
+  queued (`pushSent`, `d:<provider>:<token>|<permission>`), or the last was queued 30 days ago or more
+  (`pushSentAt`, Unix seconds), so the server sees a live token refreshed well inside its 270-day expiry. It is
+  sent alone to `/v1/push/device`; a newer `push_device` entry replaces one still waiting. `permission` is
+  whether the phone shows notifications now (Android: `NotificationManager.areNotificationsEnabled()`, API 24+,
+  else `true`; iOS: authorization `authorized`, `provisional` or `ephemeral`). The SDK checks it after every
+  successful init, whenever the app comes to the foreground and when tracking is turned back on. Identify and
+  logout don't touch it: the server moves the device between the user and the device. `setPushToken(null)`
+  queues `push: null` and forgets the token. A `pushSent` without the `d:` prefix (an SDK from before the
+  device endpoint) never matches, so an upgraded app registers its token once.
+- **Launch pickup.** After every successful init, when the app includes Firebase Messaging, the SDK reads
+  its current FCM token itself, with no compile-time dependency on Firebase (Android: reflection on
+  `FirebaseMessaging.getInstance().getToken()`, awaited up to 10 s on a background thread; iOS:
+  `FIRMessaging.messaging().FCMToken` when `FIRApp.defaultApp` exists). When it differs from the stored
+  token it replaces it (provider `fcm`), then the permission check above runs, so a token rotated while the
+  app was closed reaches the server even if the app never forwarded it. No Firebase, Firebase not
+  configured, no token yet or a timeout: nothing happens, and it is tried again on the next launch. It is
+  skipped after the app's `setPushToken(null)` (persisted as `pushAutoOff` in the queue file, kept on
+  `setTrackingEnabled(false)`, cleared by the app's next non-null `setPushToken`) and, on iOS, while the
+  stored token is an APNs one (the app sends through APNs directly; an FCM token as well would deliver
+  twice). A token rotated while the app runs still needs the app's `setPushToken` (`onNewToken`,
+  `onTokenRefresh`), or waits for the next launch. Android consumer ProGuard rules keep the two
+  Firebase methods it calls.
 - Sent alone to `/v1/contact`, like an identify. `200`: remove it; log each `warnings` entry
   (`consent_unsubscribed`: the user unsubscribed from that channel, only the brand's server can opt them
   back in). `400 invalid_email` / `invalid_phone` and `409 not_identified` fall under "other `4xx`": remove
   and log. Everything else as for events.
-- `setTrackingEnabled(false)` stops contact calls too (and clears `pushSent` with the queue).
+- `setTrackingEnabled(false)` stops contact calls too, and clears `pushSent` with the queue. When a push token is
+  stored, it then queues one `push_device` entry `{ "tracking": false }`, sent to `/v1/push/device` while tracking
+  is off (the only request that is): the server keeps the token but stops marketing to the phone (push-plan 4.4,
+  P-3). A second `false` sends nothing. `setTrackingEnabled(true)` queues the token again, which tells the server
+  tracking is back on.
 
 ### Push opens
 
@@ -392,7 +417,8 @@ order, so an identify always reaches the server before the events tracked after 
   "items": [ { "kind": "event", "eventId", "name", "ts", "props"?, "revenue"? },
              { "kind": "identify", "userId": "user_8812" | null, "traits"? },
              { "kind": "contact", "email"?, "phone"?, "consent"?, "consentVersion"?, "push"? } ],
-  "pushToken"?: "…", "pushProvider"?: "fcm" | "apns", "pushSent"?: "<provider>:<token>|<permission>" }
+  "pushToken"?: "…", "pushProvider"?: "fcm" | "apns", "pushSent"?: "d:<provider>:<token>|<permission>",
+  "pushSentAt"?: 1766700000, "pushAutoOff"?: true }
 ```
 
 **When it sends:** 1 s after the last `track`/`identify` (debounce), when the app goes to the background,
@@ -424,7 +450,7 @@ revenue, else the oldest revenue event. Identify and contact entries are never d
 flush, drop events whose `ts` is more than 7 days old (the server rejects them).
 
 **`setTrackingEnabled(false)`** empties the queue (and `lastUserId`), stops `track`, `identify`, `logout`
-and flushing, and persists the setting. `setTrackingEnabled(true)` resumes; nothing tracked while it was
+and flushing (except the one tracking-off notice, Contacts and push), and persists the setting. `setTrackingEnabled(true)` resumes; nothing tracked while it was
 off is recovered.
 
 ### Logging (debug mode)

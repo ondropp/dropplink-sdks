@@ -267,9 +267,27 @@ public object Dropplink {
     }
 
     /**
+     * The logged-in user's profile: name, gender, birth year, city, language and custom fields, for
+     * demographics, targeting and `{{user.first_name}}` in messages. Call after [identify]; only the fields
+     * set are sent, merged with earlier ones. Needs user profiles turned on for the app in the dashboard, and
+     * your users' consent (see [DropplinkProfile]).
+     */
+    @JvmStatic
+    public fun setProfile(profile: DropplinkProfile) {
+        withCore { it.setProfile(profile.fields) }
+    }
+
+    /** Removes the logged-in user's whole profile, e.g. when they withdraw consent. Call after [identify]. */
+    @JvmStatic
+    public fun clearProfile() {
+        withCore { it.clearProfile() }
+    }
+
+    /**
      * This device's FCM token: call with `FirebaseMessaging.getToken()`'s result and from
-     * `onNewToken`. Kept, and sent for whichever user is identified, with whether notifications are
-     * allowed (checked by the SDK at launch and when the app comes to the foreground). `null` removes it.
+     * `onNewToken`. Sent at once, with or without a login (an app without accounts still gets push), with
+     * whether notifications are allowed (checked by the SDK at launch and when the app comes to the
+     * foreground); after `identify` the server reaches this phone as that user. `null` removes it.
      */
     @JvmStatic
     public fun setPushToken(token: String?) {

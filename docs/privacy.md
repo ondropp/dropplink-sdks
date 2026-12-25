@@ -72,12 +72,14 @@ All requests go over HTTPS to `attribution.ondropp.app` and are signed with your
 | You call `logout` | `userId: null` | Unlinks the user from the install. |
 | You call `setEmail` / `setPhone` (`/v1/contact`) | `email`, `phone` | The logged-in user's email or phone, **in plain text** (unlike identify's hashes), so you can send them messages. The server encrypts them and only ever shows them masked. Sent only after `identify`. |
 | You call `setConsent` | `consent`, `consentVersion` | The user's choice per channel (email, SMS, WhatsApp) and the name of the consent text they saw. |
-| You call `setPushToken`; and at launch and on foreground while a user is identified | `push.token`, `push.provider`, `push.permission` | This device's FCM or APNs push token, and whether the phone currently allows notifications. The server encrypts the token. |
+| You call `setProfile` | `profile` | The logged-in user's name, gender, birth year, city, language and custom fields you pass, with the consent version. Only when you turned user profiles on; the server encrypts the name. See [user-profiles.md](./user-profiles.md). |
+| You call `setPushToken`; and at launch and on foreground when it or the permission changed | `push.token`, `push.provider`, `push.permission` | This device's FCM or APNs push token, and whether the phone currently allows notifications, with or without a login. The server encrypts the token. |
 | You call `handlePushOpen` for a tapped Dropplink notification | event `dropplink_push_open` with `message_id` | Sent like a `track` event: which message was opened. |
 | Server response | `attribution` | Which link / campaign / creator the install came from, stored on the device for `getAttribution()`. |
 
-Nothing about consent is sent to the server: `setTrackingEnabled(false)` simply stops `track`, `identify` and
-`logout` from producing requests. **It does not stop `/v1/init` or `/v1/deeplink`**: install attribution and
+`setTrackingEnabled(false)` stops `track`, `identify`, `logout` and contact calls from producing requests, and
+sends one `{ installId, tracking: false }` to `/v1/push/device` when the phone has a push token, so it gets no
+more marketing messages. **It does not stop `/v1/init` or `/v1/deeplink`**: install attribution and
 deep links keep working, so the install id, device fields, Android install referrer and IP still reach our
 server on each launch. To stop those too, don't call `initialize` (see [consent.md](./consent.md)).
 

@@ -6,3 +6,12 @@
 -keep class app.ondropp.dropplink.Attribution { public *; }
 -keep interface app.ondropp.dropplink.DeepLinkListener { *; }
 -keep class app.ondropp.dropplink.Revenue { public *; }
+
+# The launch-time push token pickup reads Firebase Messaging reflectively, when the app includes it.
+-keepclassmembers class com.google.firebase.messaging.FirebaseMessaging {
+    public static ** getInstance();
+    public ** getToken();
+}
+-keepclassmembers class com.google.android.gms.tasks.Tasks {
+    public static ** await(com.google.android.gms.tasks.Task, long, java.util.concurrent.TimeUnit);
+}

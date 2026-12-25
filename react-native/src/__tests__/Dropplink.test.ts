@@ -26,6 +26,8 @@ function setup(options: { linked?: boolean; initialUrl?: string | null } = {}) {
     setEmail: jest.fn((_email: string | null) => {}),
     setPhone: jest.fn((_phone: string | null) => {}),
     setConsent: jest.fn((_consent: object) => {}),
+    setProfile: jest.fn((_profile: object) => {}),
+    clearProfile: jest.fn(() => {}),
     setPushToken: jest.fn((_token: string | null, _provider: string) => {}),
     setTrackingEnabled: jest.fn((_enabled: boolean) => {}),
     isTrackingEnabled: jest.fn((): Promise<boolean> => Promise.resolve(true)),
@@ -467,6 +469,34 @@ describe('contacts and push', () => {
       [{ email: true, whatsapp: false, version: '2026-12-01' }],
       [{}],
     ]);
+  });
+
+  it('sends a profile as fields to set and fields to remove; clearProfile removes it all', () => {
+    const { api, nativeModule } = setup();
+    api.Dropplink.setProfile({
+      consentVersion: '2026-12-01',
+      name: 'Priya Sharma',
+      gender: 'female',
+      birthYear: 1994,
+      city: null,
+      custom: { tier: 'gold', orders: 12, old: null, bad: NaN },
+    });
+    api.Dropplink.setProfile({ name: 'x' } as unknown as Parameters<typeof api.Dropplink.setProfile>[0]);
+    api.Dropplink.clearProfile();
+    expect(nativeModule.setProfile.mock.calls).toEqual([
+      [
+        {
+          consentVersion: '2026-12-01',
+          name: 'Priya Sharma',
+          gender: 'female',
+          birthYear: 1994,
+          custom: { tier: 'gold', orders: 12 },
+          remove: ['city'],
+          removeCustom: ['old'],
+        },
+      ],
+    ]);
+    expect(nativeModule.clearProfile).toHaveBeenCalledTimes(1);
   });
 });
 

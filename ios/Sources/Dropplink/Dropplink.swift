@@ -113,9 +113,23 @@ public enum Dropplink {
         core.events.setConsent(email: email, sms: sms, whatsapp: whatsapp, version: version)
     }
 
+    /// The logged-in user's profile: name, gender, birth year, city, language and custom fields, for demographics,
+    /// targeting and `{{user.first_name}}` in messages. Call after `identify`; only the fields set are sent, merged
+    /// with earlier ones. Needs user profiles turned on for the app in the dashboard, and your users' consent (see
+    /// `DropplinkProfile`).
+    public static func setProfile(_ profile: DropplinkProfile) {
+        core.events.setProfile(profile)
+    }
+
+    /// Removes the logged-in user's whole profile, e.g. when they withdraw consent. Call after `identify`.
+    public static func clearProfile() {
+        core.events.clearProfile()
+    }
+
     /// This device's APNs token, from `application(_:didRegisterForRemoteNotificationsWithDeviceToken:)`.
-    /// Kept, and sent for whichever user is identified, with whether notifications are allowed (checked
-    /// by the SDK at launch and when the app returns to the foreground). `nil` removes it.
+    /// Sent at once, with or without a login (an app without accounts still gets push), with whether
+    /// notifications are allowed (checked by the SDK at launch and when the app returns to the foreground);
+    /// after `identify` the server reaches this phone as that user. `nil` removes it.
     public static func setPushToken(_ deviceToken: Data?) {
         core.events.setPushToken(deviceToken.map(ContactValidation.hex), provider: "apns")
     }

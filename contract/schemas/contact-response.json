@@ -349,6 +349,115 @@
             "null"
           ]
         },
+        "profile": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "gender": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "female",
+                        "male",
+                        "non_binary",
+                        "other",
+                        "prefer_not_to_say"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "birthYear": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "ageBand": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "18-24",
+                        "25-34",
+                        "35-44",
+                        "45-54",
+                        "55+"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "city": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "language": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "custom": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean"
+                    ]
+                  }
+                },
+                "consentVersion": {
+                  "type": "string"
+                },
+                "updatedAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                }
+              },
+              "required": [
+                "name",
+                "gender",
+                "birthYear",
+                "ageBand",
+                "city",
+                "language",
+                "custom",
+                "consentVersion",
+                "updatedAt"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time",
@@ -364,6 +473,7 @@
         "reachable",
         "timezone",
         "locale",
+        "profile",
         "updatedAt"
       ],
       "additionalProperties": false
@@ -378,7 +488,11 @@
             "enum": [
               "consent_unsubscribed",
               "consent_source_required",
-              "consent_before_unsubscribe"
+              "consent_before_unsubscribe",
+              "profiles_off",
+              "profile_minor",
+              "profile_sensitive_key",
+              "profile_too_many_fields"
             ]
           },
           "channel": {
@@ -386,7 +500,8 @@
             "enum": [
               "email",
               "sms",
-              "whatsapp"
+              "whatsapp",
+              "profile"
             ]
           },
           "message": {

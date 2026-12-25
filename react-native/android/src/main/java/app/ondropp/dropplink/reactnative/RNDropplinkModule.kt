@@ -4,6 +4,7 @@ import app.ondropp.dropplink.DeepLink
 import app.ondropp.dropplink.DeepLinkListener
 import app.ondropp.dropplink.Dropplink
 import app.ondropp.dropplink.DropplinkConfig
+import app.ondropp.dropplink.DropplinkProfile
 import app.ondropp.dropplink.Revenue
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
@@ -103,6 +104,37 @@ class RNDropplinkModule(reactContext: ReactApplicationContext) :
             if (consent.hasKey(key) && consent.getType(key) == ReadableType.Boolean) consent.getBoolean(key) else null
         val version = if (consent.hasKey("version") && consent.getType("version") == ReadableType.String) consent.getString("version") else null
         Dropplink.setConsent(flag("email"), flag("sms"), flag("whatsapp"), version)
+    }
+
+    @ReactMethod
+    fun setProfile(profile: ReadableMap) {
+        val map = profile.toHashMap()
+        val version = map["consentVersion"] as? String ?: return
+        val b = DropplinkProfile.Builder(version)
+        (map["name"] as? String)?.let { b.name(it) }
+        (map["gender"] as? String)?.let { wire -> DropplinkProfile.Gender.values().firstOrNull { it.name.lowercase() == wire }?.let { b.gender(it) } }
+        (map["birthYear"] as? Number)?.let { b.birthYear(it.toInt()) }
+        (map["city"] as? String)?.let { b.city(it) }
+        (map["language"] as? String)?.let { b.language(it) }
+        (map["custom"] as? Map<*, *>)?.forEach { (k, v) ->
+            val key = k as? String ?: return@forEach
+            when (v) {
+                is Boolean -> b.custom(key, v)
+                // JS numbers arrive as doubles; whole numbers are sent as integers.
+                is Number -> v.toDouble().let { d -> if (d % 1.0 == 0.0 && kotlin.math.abs(d) < 1e15) b.custom(key, d.toLong()) else b.custom(key, d) }
+                is String -> b.custom(key, v)
+            }
+        }
+        (map["remove"] as? List<*>)?.forEach { wire ->
+            DropplinkProfile.Field.values().firstOrNull { (if (it == DropplinkProfile.Field.BIRTH_YEAR) "birthYear" else it.name.lowercase()) == wire }?.let { b.remove(it) }
+        }
+        (map["removeCustom"] as? List<*>)?.forEach { (it as? String)?.let { k -> b.removeCustom(k) } }
+        Dropplink.setProfile(b.build())
+    }
+
+    @ReactMethod
+    fun clearProfile() {
+        Dropplink.clearProfile()
     }
 
     @ReactMethod

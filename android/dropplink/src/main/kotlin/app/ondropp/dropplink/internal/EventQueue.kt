@@ -78,7 +78,7 @@ internal sealed class QueueItem {
 
         override fun toJson(): JSONObject = JSONObject(fields.toString()).put("kind", KIND_CONTACT)
 
-        /** [later]'s fields win; `consent` is merged per channel. */
+        /** [later]'s fields win; `consent` is merged per channel, `profile` per field (and its `custom` per key). */
         fun merged(later: Contact): Contact {
             val out = JSONObject(fields.toString())
             for (key in later.fields.keys()) {
@@ -86,6 +86,16 @@ internal sealed class QueueItem {
                 val current = out.optJSONObject(key)
                 if (key == "consent" && value is JSONObject && current != null) {
                     for (channel in value.keys()) current.put(channel, value.get(channel))
+                } else if (key == "profile" && value is JSONObject && current != null) {
+                    for (field in value.keys()) {
+                        val v = value.get(field)
+                        val cur = current.optJSONObject(field)
+                        if (field == "custom" && v is JSONObject && cur != null) {
+                            for (k in v.keys()) cur.put(k, v.get(k))
+                        } else {
+                            current.put(field, v)
+                        }
+                    }
                 } else {
                     out.put(key, value)
                 }
@@ -97,10 +107,36 @@ internal sealed class QueueItem {
         fun describe(): String = fields.keys().asSequence().sorted().joinToString(", ")
     }
 
+    /**
+     * A `/v1/push/device` update (push-plan section 4.1): this device's token and notification permission, or
+     * [push] `null` to remove the token. Needs no identify: the server reaches the device with or without a login.
+     */
+    /**
+     * The device's push state: a token (or null, removed), or [trackingOff]: the user turned tracking off, so the
+     * server stops marketing to this phone and keeps the token (push-plan 4.4, P-3). The only thing sent while
+     * tracking is off.
+     */
+    class PushDevice(push: JSONObject?, val trackingOff: Boolean = false) : QueueItem() {
+        val push: JSONObject? = push?.let { JSONObject(it.toString()) }
+
+        fun toWire(installId: String): JSONObject =
+            if (trackingOff) {
+                JSONObject().put("installId", installId).put("tracking", false)
+            } else {
+                JSONObject().put("installId", installId).put("push", push?.let { JSONObject(it.toString()) } ?: JSONObject.NULL)
+            }
+
+        override fun toJson(): JSONObject =
+            JSONObject().put("kind", KIND_PUSH_DEVICE).put("push", push?.let { JSONObject(it.toString()) } ?: JSONObject.NULL).apply {
+                if (trackingOff) put("tracking", false)
+            }
+    }
+
     companion object {
         const val KIND_EVENT = "event"
         const val KIND_IDENTIFY = "identify"
         const val KIND_CONTACT = "contact"
+        const val KIND_PUSH_DEVICE = "push_device"
 
         fun fromJson(json: JSONObject): QueueItem? = when (json.optString("kind")) {
             KIND_EVENT -> Event(
@@ -114,6 +150,7 @@ internal sealed class QueueItem {
             )
             KIND_IDENTIFY -> Identify(json.stringOrNull("userId"), json.stringOrNull("emailHash"), json.stringOrNull("phoneHash"))
             KIND_CONTACT -> Contact(JSONObject(json.toString()).apply { remove("kind") })
+            KIND_PUSH_DEVICE -> PushDevice(json.optJSONObject("push"), trackingOff = json.has("tracking") && !json.optBoolean("tracking", true))
             else -> null
         }
 
@@ -155,6 +192,9 @@ internal class EventQueue(
     private var pushToken: String? = null
     private var pushProvider: String? = null
     private var pushSent: String? = null
+    /** When [pushSent] was queued (seconds), so an unchanged token is still sent once a month. */
+    private var pushSentAt = 0L
+    private var pushAutoOff = false
     private var eventCount = 0
     private var bytes = FILE_OVERHEAD
 
@@ -187,23 +227,19 @@ internal class EventQueue(
     }
 
     /**
-     * Appends an identify (or a logout, `userId == null`) and remembers its user id. The server detaches
-     * this device's push tokens from the previous user, so the token is due again ([pushSent] cleared).
+     * Appends an identify (or a logout, `userId == null`) and remembers its user id. The device's push token
+     * stays where it is: the server moves it between the user and the device on identify and logout.
      */
     fun add(identify: QueueItem.Identify): Int = synchronized(lock) {
         load()
         addLocked(identify)
         lastUserId = identify.userId
-        pushSent = null
         persist()
         items.size
     }
 
-    /**
-     * Appends a contact update, or merges it into the last entry when that is a contact too. [pushKey],
-     * when given, is remembered as the push token and permission now queued for this user.
-     */
-    fun add(contact: QueueItem.Contact, pushKey: String? = null): Int = synchronized(lock) {
+    /** Appends a contact update, or merges it into the last entry when that is a contact too. */
+    fun add(contact: QueueItem.Contact): Int = synchronized(lock) {
         load()
         val last = items.lastOrNull()
         if (last is QueueItem.Contact) {
@@ -212,7 +248,20 @@ internal class EventQueue(
         } else {
             addLocked(contact)
         }
-        if (pushKey != null) pushSent = pushKey
+        persist()
+        items.size
+    }
+
+    /**
+     * Queues the device's push state, replacing one still waiting (only the latest matters). [pushKey] is
+     * remembered as what was queued, with the time, or forgotten for a removal.
+     */
+    fun add(device: QueueItem.PushDevice, pushKey: String?): Int = synchronized(lock) {
+        load()
+        items.filterIsInstance<QueueItem.PushDevice>().forEach(::removeLocked)
+        addLocked(device)
+        pushSent = pushKey
+        pushSentAt = if (pushKey != null) nowSec() else 0L
         persist()
         items.size
     }
@@ -224,23 +273,38 @@ internal class EventQueue(
         token to (pushProvider ?: "fcm")
     }
 
-    fun setPushToken(token: String?, provider: String?): Unit = synchronized(lock) {
+    /** [manual]: set by the app. Its `null` also stops the launch pickup until it sets a token again. */
+    fun setPushToken(token: String?, provider: String?, manual: Boolean = true): Unit = synchronized(lock) {
         load()
         pushToken = token
         pushProvider = token?.let { provider }
         if (token == null) pushSent = null
+        if (manual) pushAutoOff = token == null
         persist()
     }
 
-    /** `<provider>:<token>|<permission>` last queued for the current user, or `null`. */
+    /** The app removed its token (`setPushToken(null)`): don't pick one up from Firebase. */
+    fun pushAutoOff(): Boolean = synchronized(lock) { load(); pushAutoOff }
+
+    /** `d:<provider>:<token>|<permission>` last queued for this device, or `null`. */
     fun pushSent(): String? = synchronized(lock) { load(); pushSent }
 
+    /** When [pushSent] was queued, in seconds; 0 when nothing was. */
+    fun pushSentAt(): Long = synchronized(lock) { load(); pushSentAt }
+
     /** Empties the queue and forgets the last user id (`setTrackingEnabled(false)`). Keeps the push token. */
+    /** Only a tracking-off notice is waiting: it may go while tracking is off. */
+    fun onlyTrackingOff(): Boolean = synchronized(lock) {
+        load()
+        items.isNotEmpty() && items.all { it is QueueItem.PushDevice && it.trackingOff }
+    }
+
     fun clear(): Unit = synchronized(lock) {
         load()
         items.clear()
         lastUserId = null
         pushSent = null
+        pushSentAt = 0L
         eventCount = 0
         bytes = FILE_OVERHEAD
         persist()
@@ -264,6 +328,9 @@ internal class EventQueue(
         }
         if (head is QueueItem.Contact) {
             return Batch("/v1/contact", listOf(head), head.toWire(installId).toString().toByteArray(Charsets.UTF_8))
+        }
+        if (head is QueueItem.PushDevice) {
+            return Batch("/v1/push/device", listOf(head), head.toWire(installId).toString().toByteArray(Charsets.UTF_8))
         }
         val events = ArrayList<QueueItem.Event>()
         var size = BODY_OVERHEAD + installId.length
@@ -327,6 +394,8 @@ internal class EventQueue(
             pushToken = json.stringOrNull("pushToken")
             pushProvider = json.stringOrNull("pushProvider")
             pushSent = json.stringOrNull("pushSent")
+            pushSentAt = json.optLong("pushSentAt", 0L)
+            pushAutoOff = json.optBoolean("pushAutoOff", false)
             val array = json.getJSONArray("items")
             for (i in 0 until array.length()) {
                 // One unreadable entry shouldn't cost the rest of the queue.
@@ -344,6 +413,8 @@ internal class EventQueue(
             pushToken = null
             pushProvider = null
             pushSent = null
+            pushSentAt = 0L
+            pushAutoOff = false
             eventCount = 0
             bytes = FILE_OVERHEAD
             file.delete()
@@ -359,6 +430,8 @@ internal class EventQueue(
         pushToken?.let { json.put("pushToken", it) }
         pushProvider?.let { json.put("pushProvider", it) }
         pushSent?.let { json.put("pushSent", it) }
+        if (pushSentAt > 0) json.put("pushSentAt", pushSentAt)
+        if (pushAutoOff) json.put("pushAutoOff", true)
         json.put("items", JSONArray().apply { items.forEach { put(it.toJson()) } })
         try {
             writeAtomically(file, json.toString())

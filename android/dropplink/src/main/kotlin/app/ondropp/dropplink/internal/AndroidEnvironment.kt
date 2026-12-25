@@ -17,6 +17,8 @@ import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.Executor
 
+private const val FIREBASE_TOKEN_TIMEOUT_S = 10L
+
 internal class AndroidEnvironment(
     private val context: Context,
     logger: Logger,
@@ -77,6 +79,21 @@ internal class AndroidEnvironment(
 
     // NotificationManager rather than androidx's NotificationManagerCompat: the SDK takes no androidx
     // dependency. Before API 24 there's no per-app switch to read; notifications count as allowed.
+    override fun firebasePushToken(): String? = try {
+        // FirebaseMessaging.getInstance().getToken() is a Task; Tasks.await blocks this background thread.
+        val messaging = Class.forName("com.google.firebase.messaging.FirebaseMessaging")
+        val instance = messaging.getMethod("getInstance").invoke(null)
+        val task = messaging.getMethod("getToken").invoke(instance)
+        val taskClass = Class.forName("com.google.android.gms.tasks.Task")
+        Class.forName("com.google.android.gms.tasks.Tasks")
+            .getMethod("await", taskClass, Long::class.javaPrimitiveType, java.util.concurrent.TimeUnit::class.java)
+            .invoke(null, task, FIREBASE_TOKEN_TIMEOUT_S, java.util.concurrent.TimeUnit.SECONDS) as? String
+    } catch (t: Throwable) {
+        // ClassNotFoundException: no Firebase Messaging; IllegalStateException: Firebase not initialised;
+        // a timeout or no network: tried again on the next launch.
+        null
+    }
+
     override fun notificationsEnabled(): Boolean {
         if (Build.VERSION.SDK_INT < 24) return true
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager

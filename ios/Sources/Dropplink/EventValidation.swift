@@ -192,6 +192,53 @@ enum EventValidation {
 /// Spec §11, Contacts: local checks for the contact calls. The server checks again; these catch obvious
 /// mistakes early. Reasons name the call, never the value.
 enum ContactValidation {
+    /// The profile to queue (push-plan 4.4, P-5), with unusable fields left out (each in `problems`), or nil when the
+    /// consent version is missing (the call is dropped). The server applies the rest (minors, sensitive keys).
+    static func profile(_ p: DropplinkProfile) -> (profile: QueuedProfile?, problems: [String]) {
+        let version = p.consentVersion.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !version.isEmpty, version.count <= maxVersionLength else {
+            return (nil, ["consentVersion must be 1–\(maxVersionLength) characters"])
+        }
+        var problems: [String] = []
+        var fields: [String: PropValue] = ["consentVersion": .string(version)]
+        func text(_ key: String, _ value: String?, max: Int) {
+            guard let value else { return }
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty || trimmed.count > max { problems.append("\(key) left out: 1–\(max) characters") } else { fields[key] = .string(trimmed) }
+        }
+        text("name", p.name, max: 100)
+        text("city", p.city, max: 80)
+        if let gender = p.gender { fields["gender"] = .string(gender.rawValue) }
+        if let year = p.birthYear {
+            if (1900...2100).contains(year) { fields["birthYear"] = .int(Int64(year)) } else { problems.append("birthYear left out: a year such as 1994") }
+        }
+        if let language = p.language {
+            let code = language.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if code.matches(#"[a-z]{2,3}"#) { fields["language"] = .string(code) } else { problems.append("language left out: an ISO 639 code such as hi") }
+        }
+        for field in p.remove { fields[field.rawValue] = .null }
+        var custom: [String: PropValue] = [:]
+        for (key, value) in p.custom {
+            guard key.matches(#"[a-z][a-z0-9_]{0,39}"#) else {
+                problems.append("custom.\(key) left out: keys are snake_case, up to 40 characters")
+                continue
+            }
+            switch value {
+            case .text(let s) where s.count <= 256: custom[key] = .string(s)
+            case .text: problems.append("custom.\(key) left out: text up to 256 characters")
+            case .integer(let i): custom[key] = .int(Int64(i))
+            case .number(let d): custom[key] = .double(d)
+            case .bool(let b): custom[key] = .bool(b)
+            }
+        }
+        for key in p.removeCustom where key.matches(#"[a-z][a-z0-9_]{0,39}"#) { custom[key] = .null }
+        if custom.count > 30 {
+            problems.append("at most 30 custom fields; custom left out")
+            custom = [:]
+        }
+        return (QueuedProfile(fields: fields, custom: custom), problems)
+    }
+
     static let maxEmailLength = 254
     static let maxVersionLength = 64
     static let tokenLength = 16...4096

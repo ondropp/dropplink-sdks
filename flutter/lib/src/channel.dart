@@ -124,6 +124,13 @@ class DropplinkChannel {
     });
   }
 
+  /// Calls the native `setProfile` with [DropplinkProfile.toMap].
+  Future<void> setProfile(Map<String, Object?> profile) =>
+      _methods.invokeMethod<void>('setProfile', profile);
+
+  /// Calls the native `clearProfile`.
+  Future<void> clearProfile() => _methods.invokeMethod<void>('clearProfile');
+
   /// Calls the native `setPushToken` with [provider] `fcm` or `apns`; a null
   /// [token] removes it.
   Future<void> setPushToken(String? token, {required String provider}) {

@@ -3,6 +3,7 @@ import NativeDropplink, { DEEP_LINK_EVENT, type Spec } from './NativeDropplink';
 import type {
   Attribution,
   Consent,
+  Profile,
   DeepLink,
   DeepLinkListener,
   DropplinkConfig,
@@ -209,9 +210,44 @@ export const Dropplink = {
   },
 
   /**
+   * The logged-in user's profile: name, gender, birth year, city, language and custom fields, for
+   * demographics, targeting and `{{user.first_name}}` in messages. Call after `identify`; only the
+   * keys given are sent, merged with earlier ones, and `null` removes one. Needs user profiles turned
+   * on for the app in the dashboard, and your users' consent (see {@link Profile}). Never throws.
+   */
+  setProfile(profile: Profile): void {
+    if (!profile || typeof profile.consentVersion !== 'string') return;
+    const out: Record<string, unknown> = { consentVersion: profile.consentVersion };
+    const remove: string[] = [];
+    for (const key of ['name', 'gender', 'city', 'language'] as const) {
+      const v = profile[key];
+      if (v === null) remove.push(key);
+      else if (typeof v === 'string') out[key] = v;
+    }
+    if (profile.birthYear === null) remove.push('birthYear');
+    else if (typeof profile.birthYear === 'number' && Number.isInteger(profile.birthYear)) out.birthYear = profile.birthYear;
+    const custom: Record<string, string | number | boolean> = {};
+    const removeCustom: string[] = [];
+    for (const [k, v] of Object.entries(profile.custom ?? {})) {
+      if (v === null) removeCustom.push(k);
+      else if (typeof v === 'string' || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))) custom[k] = v;
+    }
+    if (Object.keys(custom).length) out.custom = custom;
+    if (remove.length) out.remove = remove;
+    if (removeCustom.length) out.removeCustom = removeCustom;
+    safely((m) => m.setProfile(out));
+  },
+
+  /** Removes the logged-in user's whole profile, e.g. when they withdraw consent. Never throws. */
+  clearProfile(): void {
+    safely((m) => m.clearProfile());
+  },
+
+  /**
    * This device's FCM token (`messaging().getToken()` and `onTokenRefresh`), on Android and iOS.
-   * Kept, and sent for whichever user is identified, with whether notifications are allowed
-   * (checked natively at launch and when the app comes to the foreground). `null` removes it.
+   * Sent at once, with or without a login (an app without accounts still gets push), with whether
+   * notifications are allowed (checked natively at launch and when the app comes to the foreground);
+   * after `identify` the server reaches this phone as that user. `null` removes it.
    */
   setPushToken(token: string | null): void {
     safely((m) => m.setPushToken(token, 'fcm'));

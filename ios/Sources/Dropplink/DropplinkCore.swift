@@ -29,6 +29,8 @@ final class DropplinkCore: @unchecked Sendable {
         var logSink: (@Sendable (Log.Level, String) -> Void)?
         /// Whether the phone shows this app's notifications now (spec §11, Contacts).
         var notificationsEnabled: @Sendable () async -> Bool = { await currentNotificationPermission() }
+        /// The app's current FCM token when it includes Firebase Messaging (spec §11, Contacts).
+        var firebasePushToken: @Sendable () -> String? = { currentFirebasePushToken() }
 
         static func live() -> Environment {
             Environment(
@@ -78,7 +80,8 @@ final class DropplinkCore: @unchecked Sendable {
         self.events = EventPipeline(
             storage: environment.storage, store: environment.queueStore, scheduler: environment.scheduler,
             now: environment.now, random: environment.random,
-            notificationsEnabled: environment.notificationsEnabled, logSink: environment.logSink
+            notificationsEnabled: environment.notificationsEnabled, firebasePushToken: environment.firebasePushToken,
+            logSink: environment.logSink
         )
         self.log = Log(enabled: false, sink: environment.logSink)
     }
@@ -318,6 +321,20 @@ final class DropplinkCore: @unchecked Sendable {
 
 /// `authorized`, `provisional` and (iOS 14+) `ephemeral` all show notifications. Without
 /// UserNotifications notifications count as allowed.
+/// Firebase Messaging's current FCM token, read without depending on Firebase: `nil` when the app doesn't
+/// include it, hasn't configured Firebase, or has no token yet (FCM needs the APNs token first).
+func currentFirebasePushToken() -> String? {
+    guard let appClass = NSClassFromString("FIRApp") as? NSObject.Type,
+          appClass.responds(to: NSSelectorFromString("defaultApp")),
+          appClass.perform(NSSelectorFromString("defaultApp"))?.takeUnretainedValue() != nil,
+          let messagingClass = NSClassFromString("FIRMessaging") as? NSObject.Type,
+          messagingClass.responds(to: NSSelectorFromString("messaging")),
+          let messaging = messagingClass.perform(NSSelectorFromString("messaging"))?.takeUnretainedValue() as? NSObject,
+          messaging.responds(to: NSSelectorFromString("FCMToken"))
+    else { return nil }
+    return messaging.value(forKey: "FCMToken") as? String
+}
+
 func currentNotificationPermission() async -> Bool {
     #if canImport(UserNotifications) && !os(watchOS)
     return await withCheckedContinuation { continuation in

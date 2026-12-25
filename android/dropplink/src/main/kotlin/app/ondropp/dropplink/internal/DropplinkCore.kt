@@ -70,7 +70,8 @@ internal class DropplinkCore(
     fun start() {
         runInBackground("init") {
             if (runInit()) {
-                // The permission may have changed while the app was closed.
+                // The token may have been rotated, and the permission changed, while the app was closed.
+                pickUpFirebaseToken()
                 runOnIo("push permission") { if (queuePushIfChanged()) scheduleFlush() }
                 flush()
             }
@@ -106,8 +107,6 @@ internal class DropplinkCore(
             }
             queue.add(item)
             logger.debug("identify ${item.userId} (queued)")
-            // The server moved this device's push token off the previous user: send it for this one.
-            queuePushIfChanged()
             scheduleFlush()
         }
     }
@@ -140,28 +139,48 @@ internal class DropplinkCore(
         queueContact("setConsent", fields)
     }
 
+    /** The user's profile (P-5), merged with what was set before. */
+    fun setProfile(fields: JSONObject) {
+        val profile = ContactValidation.profile(fields, logger) ?: return
+        queueContact("setProfile", JSONObject().put("profile", profile))
+    }
+
+    /** Removes the whole profile (the user withdrew consent). */
+    fun clearProfile() {
+        queueContact("clearProfile", JSONObject().put("profile", JSONObject.NULL))
+    }
+
     /** [provider] `fcm` or `apns`; `null` [token] removes it. */
     fun setPushToken(token: String?, provider: String = PROVIDER_FCM) {
         if (token != null && !ContactValidation.tokenOk(token, logger)) return
         runOnIo("setPushToken") {
-            val identified = isTrackingEnabled && queue.lastUserId() != null
             if (token == null) {
                 val had = queue.pushToken() != null
                 queue.setPushToken(null, null)
-                if (had && identified) {
-                    queue.add(QueueItem.Contact(JSONObject().put("push", JSONObject.NULL)))
+                if (had && isTrackingEnabled) {
+                    queue.add(QueueItem.PushDevice(null), pushKey = null)
                     logger.debug("push token removed (queued)")
                     scheduleFlush()
                 }
                 return@runOnIo
             }
             queue.setPushToken(token, provider)
-            if (identified) {
-                if (queuePushIfChanged()) scheduleFlush()
-            } else {
-                logger.debug("push token kept; sent once a user is identified")
-            }
+            if (queuePushIfChanged()) scheduleFlush()
         }
+    }
+
+    /**
+     * On the background thread, once per launch: when the app includes Firebase Messaging, reads its current
+     * FCM token and keeps it when it differs from the stored one, so a rotated token reaches the server
+     * even if the app never calls [setPushToken]. Skipped after the app's `setPushToken(null)`.
+     */
+    private fun pickUpFirebaseToken() {
+        if (queue.pushAutoOff()) return
+        val token = environment.firebasePushToken() ?: return
+        if (!ContactValidation.tokenOk(token, logger)) return
+        if (queue.pushToken()?.first == token) return
+        queue.setPushToken(token, PROVIDER_FCM, manual = false)
+        logger.debug("push token picked up from Firebase Messaging")
     }
 
     /** The app came to the foreground: the user may have changed the notification permission. */
@@ -186,11 +205,11 @@ internal class DropplinkCore(
     }
 
     /**
-     * On the I/O thread. Queues this device's push token and permission for the identified user when
-     * either differs from what was last queued for them. `true` if something was queued.
+     * On the I/O thread. Queues this device's push token and permission (`/v1/push/device`, no login needed)
+     * when either differs from what was last queued, or the last was a month ago. `true` if something was queued.
      */
     private fun queuePushIfChanged(): Boolean {
-        if (!isTrackingEnabled || queue.lastUserId() == null) return false
+        if (!isTrackingEnabled) return false
         val (token, provider) = queue.pushToken() ?: return false
         val permission = try {
             environment.notificationsEnabled()
@@ -198,10 +217,12 @@ internal class DropplinkCore(
             logger.warn("notification permission unreadable: $t")
             return false
         }
-        val key = "$provider:$token|$permission"
-        if (queue.pushSent() == key) return false
+        // "d:": the device endpoint. An SDK upgraded from the contact-only version sends its token once more.
+        val key = "d:$provider:$token|$permission"
+        val fresh = clockMs() / 1000 - queue.pushSentAt() < PUSH_RESEND_SECONDS
+        if (queue.pushSent() == key && fresh) return false
         val push = JSONObject().put("token", token).put("provider", provider).put("permission", permission)
-        queue.add(QueueItem.Contact(JSONObject().put("push", push)), pushKey = key)
+        queue.add(QueueItem.PushDevice(push), pushKey = key)
         logger.debug("push token (queued, notifications ${if (permission) "allowed" else "off"})")
         return true
     }
@@ -220,10 +241,25 @@ internal class DropplinkCore(
 
     /** `false` empties the queue and stops events and identify; persisted. Init and deep links carry on. */
     fun setTrackingEnabled(enabled: Boolean) {
-        synchronized(stateLock) { state = state().copy(trackingEnabled = enabled) }
+        val changed = synchronized(stateLock) {
+            val was = state().trackingEnabled
+            state = state().copy(trackingEnabled = enabled)
+            was != enabled
+        }
         runOnIo("setTrackingEnabled") {
             synchronized(stateLock) { state?.let(::saveState) }
-            if (!enabled) queue.clear()
+            if (!enabled) {
+                if (!changed) return@runOnIo
+                queue.clear()
+                // The server keeps the token but stops marketing to this phone (P-3); order updates still go.
+                if (queue.pushToken() != null) {
+                    queue.add(QueueItem.PushDevice(null, trackingOff = true), pushKey = null)
+                    scheduleFlush()
+                }
+            } else if (queuePushIfChanged()) {
+                // The token again, which tells the server tracking is back on.
+                scheduleFlush()
+            }
         }
         logger.debug(if (enabled) "tracking enabled" else "tracking disabled; queue cleared")
     }
@@ -422,7 +458,7 @@ internal class DropplinkCore(
         }
     }
 
-    private fun canSendQueue(): Boolean = initSucceeded && !stopped && !queuePaused && isTrackingEnabled
+    private fun canSendQueue(): Boolean = initSucceeded && !stopped && !queuePaused && (isTrackingEnabled || queue.onlyTrackingOff())
 
     /** Runs on the background thread. While a backoff is pending, only its timer flushes. */
     private fun flush() {
@@ -492,6 +528,7 @@ internal class DropplinkCore(
                             "identify" -> "identify: dropped the queued identify"
                             "contact" -> "contact: dropped the queued contact update" +
                                 if (error?.code == "not_identified") " (call identify first)" else ""
+                            "push/device" -> "push/device: dropped the queued push token update"
                             else -> "$name: dropped ${batch.items.size} queued events"
                         },
                     )
@@ -539,6 +576,17 @@ internal class DropplinkCore(
             } catch (e: Exception) {
                 logger.warn("contact ${response.status}: unreadable response: $e")
             }
+            return
+        }
+        val device = batch.items.singleOrNull() as? QueueItem.PushDevice
+        if (device != null) {
+            logger.debug(
+                when {
+                    device.trackingOff -> "tracking off sent: no marketing to this phone"
+                    device.push == null -> "push token removal sent"
+                    else -> "push token sent"
+                },
+            )
             return
         }
         val identify = batch.items.singleOrNull() as? QueueItem.Identify
@@ -635,6 +683,9 @@ internal class DropplinkCore(
         private const val DEBOUNCE_MS = 1_000L
         const val PROVIDER_FCM = "fcm"
         const val PROVIDER_APNS = "apns"
+
+        /** An unchanged token is sent again after 30 days, so the server can tell a live token from a stale one. */
+        const val PUSH_RESEND_SECONDS = 30L * 24 * 3600
 
         fun isHttpUrl(url: String): Boolean =
             url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true)

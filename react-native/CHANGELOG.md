@@ -9,6 +9,10 @@ Flutter SDKs ([docs/sdk-spec.md](../docs/sdk-spec.md)).
   and `setApnsToken` (iOS, hex) bridge the native contact and push calls for re-engagement campaigns.
 - `Dropplink.handlePushOpen(data)` bridges the native push-open call: resolves `true` for a Dropplink
   notification, after recording the open and opening its link. Never rejects.
+- `Dropplink.setProfile({ consentVersion, name?, gender?, birthYear?, city?, language?, custom? })` and
+  `clearProfile()` bridge the native user-profile calls; `null` removes a field (docs/user-profiles.md).
+- With the next native SDK release, the push token needs no login (`POST /v1/push/device`), and the FCM token is also picked up by the native SDKs at every launch
+  when the app includes Firebase Messaging, so a token rotated while the app was closed still reaches the server.
 
 ## 0.2.1 - Unreleased
 

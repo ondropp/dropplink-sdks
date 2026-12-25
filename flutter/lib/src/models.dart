@@ -212,3 +212,122 @@ class Revenue {
   String toString() =>
       'Revenue(amount: $amount, currency: $currency, orderId: $orderId)';
 }
+
+/// A user's gender, as your app asked it.
+enum DropplinkGender {
+  /// Female.
+  female('female'),
+
+  /// Male.
+  male('male'),
+
+  /// Non-binary.
+  nonBinary('non_binary'),
+
+  /// Another gender.
+  other('other'),
+
+  /// The user chose not to say.
+  preferNotToSay('prefer_not_to_say');
+
+  const DropplinkGender(this.wire);
+
+  /// The value sent to Dropplink.
+  final String wire;
+}
+
+/// Built-in profile fields [DropplinkProfile.remove] can clear.
+enum DropplinkProfileField {
+  /// The name.
+  name('name'),
+
+  /// The gender.
+  gender('gender'),
+
+  /// The birth year.
+  birthYear('birthYear'),
+
+  /// The city.
+  city('city'),
+
+  /// The language.
+  language('language');
+
+  const DropplinkProfileField(this.wire);
+
+  /// The field's name on the wire.
+  final String wire;
+}
+
+/// What you know about the logged-in user, for demographics, targeting and
+/// personalised messages (`{{user.first_name}}`) on every channel. Only the
+/// fields you set are sent; list a field in [remove] to clear it.
+///
+/// You collect this data and your users' consent to it, and you are
+/// responsible for both. Turn user profiles on for the app in the Dropplink
+/// dashboard first; until then the server ignores them. Never send profiles of
+/// users under 18, and never sensitive data (health, religion, caste,
+/// sexuality, politics, ID or bank numbers) in custom fields.
+@immutable
+class DropplinkProfile {
+  /// [consentVersion] names the consent text the user agreed to, e.g.
+  /// `'2026-12-01'`: required, it is how you confirm you have consent.
+  /// [custom] values are `String`, `num` or `bool`; up to 30 per user, keys
+  /// snake_case.
+  const DropplinkProfile({
+    required this.consentVersion,
+    this.name,
+    this.gender,
+    this.birthYear,
+    this.city,
+    this.language,
+    this.custom = const <String, Object>{},
+    this.remove = const <DropplinkProfileField>{},
+    this.removeCustom = const <String>{},
+  });
+
+  /// The consent text the user agreed to.
+  final String consentVersion;
+
+  /// Full name; Dropplink stores it encrypted and shows it masked.
+  final String? name;
+
+  /// Gender.
+  final DropplinkGender? gender;
+
+  /// The year only, never a full date of birth.
+  final int? birthYear;
+
+  /// City.
+  final String? city;
+
+  /// ISO 639-1 code, e.g. `'hi'`.
+  final String? language;
+
+  /// Custom fields to set.
+  final Map<String, Object> custom;
+
+  /// Built-in fields to clear.
+  final Set<DropplinkProfileField> remove;
+
+  /// Custom fields to clear.
+  final Set<String> removeCustom;
+
+  /// The map sent over the platform channel.
+  Map<String, Object?> toMap() => <String, Object?>{
+    'consentVersion': consentVersion,
+    'name': ?name,
+    'gender': ?gender?.wire,
+    'birthYear': ?birthYear,
+    'city': ?city,
+    'language': ?language,
+    if (custom.isNotEmpty)
+      'custom': <String, Object>{
+        for (final e in custom.entries)
+          if (e.value is String || e.value is num || e.value is bool)
+            e.key: e.value,
+      },
+    if (remove.isNotEmpty) 'remove': [for (final f in remove) f.wire],
+    if (removeCustom.isNotEmpty) 'removeCustom': removeCustom.toList(),
+  };
+}

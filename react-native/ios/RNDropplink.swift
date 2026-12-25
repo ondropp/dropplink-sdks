@@ -119,6 +119,35 @@ final class RNDropplink: RCTEventEmitter {
                              whatsapp: consent["whatsapp"] as? Bool, version: consent["version"] as? String)
     }
 
+    @objc(setProfile:)
+    func setProfile(_ profile: NSDictionary) {
+        guard let version = profile["consentVersion"] as? String else { return }
+        var custom: [String: DropplinkProfile.CustomValue] = [:]
+        for (key, raw) in profile["custom"] as? [String: Any] ?? [:] {
+            guard let number = raw as? NSNumber else {
+                if let text = raw as? String { custom[key] = .text(text) }
+                continue
+            }
+            if CFGetTypeID(number) == CFBooleanGetTypeID() { custom[key] = .bool(number.boolValue) }
+            else if CFNumberIsFloatType(number), number.doubleValue != number.doubleValue.rounded() { custom[key] = .number(number.doubleValue) }
+            else { custom[key] = .integer(number.intValue) }
+        }
+        Dropplink.setProfile(DropplinkProfile(
+            consentVersion: version,
+            name: profile["name"] as? String,
+            gender: (profile["gender"] as? String).flatMap(DropplinkProfile.Gender.init(rawValue:)),
+            birthYear: (profile["birthYear"] as? NSNumber)?.intValue,
+            city: profile["city"] as? String,
+            language: profile["language"] as? String,
+            custom: custom,
+            remove: Set((profile["remove"] as? [String] ?? []).compactMap(DropplinkProfile.Field.init(rawValue:))),
+            removeCustom: Set(profile["removeCustom"] as? [String] ?? [])))
+    }
+
+    @objc func clearProfile() {
+        Dropplink.clearProfile()
+    }
+
     @objc(setPushToken:provider:)
     func setPushToken(_ token: String?, provider: String) {
         if provider == "apns" {

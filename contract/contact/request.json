@@ -7,10 +7,5 @@
     "sms": false,
     "whatsapp": true
   },
-  "consentVersion": "2026-12-01",
-  "push": {
-    "token": "fcm-token-example-0123456789abcdef",
-    "provider": "fcm",
-    "permission": true
-  }
+  "consentVersion": "2026-12-01"
 }
