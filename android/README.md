@@ -215,6 +215,9 @@ Dropplink.handlePushOpen(intent)
 It records the open, which the message's report counts, and sends the message's link to your deep link
 listener. It returns `false` for notifications Dropplink didn't send, so you can handle your own.
 
+With one more line in your `FirebaseMessagingService` and `renderPushes = true`, reports also count delivered
+and dismissed: see [push receipts](../docs/push-receipts.md#android).
+
 - **Token changes are picked up at launch.** If your app includes Firebase Messaging, the SDK reads the
   current FCM token itself every time the app starts and sends it when it changed. Forwarding
   refreshes yourself is still recommended, so a token that changes while the app is open reaches us

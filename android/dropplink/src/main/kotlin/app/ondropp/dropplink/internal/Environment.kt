@@ -19,4 +19,10 @@ internal interface Environment {
      * Blocks the calling (background) thread. `null` when Firebase is absent, not set up, or failed.
      */
     fun firebasePushToken(): String?
+
+    /** Draws a Dropplink data message as a notification. `false` if the phone doesn't show the app's notifications. */
+    fun showPush(notice: PushRender.Notice, data: Map<String, String>): Boolean
+
+    /** Push receipts recorded while the SDK wasn't initialized ([PendingReceipts]): (event, message id). */
+    fun drainPendingReceipts(): List<Pair<String, String>>
 }

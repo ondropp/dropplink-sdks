@@ -25,6 +25,7 @@ final class RNDropplink: RCTEventEmitter {
         let keyId = config["keyId"] as? String ?? ""
         let secret = config["secret"] as? String ?? ""
         let debug = config["debug"] as? Bool ?? false
+        let appGroup = config["appGroup"] as? String
 
         let sdkConfig: DropplinkConfig
         if let baseUrl = config["baseUrl"] as? String {
@@ -34,11 +35,12 @@ final class RNDropplink: RCTEventEmitter {
             }
             sdkConfig = DropplinkConfig(
                 keyId: keyId, secret: secret, debug: debug, baseURL: url,
-                platformWrapper: Self.platformWrapper)
+                platformWrapper: Self.platformWrapper, appGroup: appGroup)
         } else {
             // Leave the SDK's default baseURL in place.
             sdkConfig = DropplinkConfig(
-                keyId: keyId, secret: secret, debug: debug, platformWrapper: Self.platformWrapper)
+                keyId: keyId, secret: secret, debug: debug, platformWrapper: Self.platformWrapper,
+                appGroup: appGroup)
         }
         Dropplink.initialize(config: sdkConfig)
         resolve(nil)
@@ -174,6 +176,16 @@ final class RNDropplink: RCTEventEmitter {
     @objc(setTrackingEnabled:)
     func setTrackingEnabled(_ enabled: Bool) {
         Dropplink.setTrackingEnabled(enabled)
+    }
+
+    /// iOS draws pushes itself; delivery receipts come from the Notification Service Extension.
+    @objc(handlePushMessage:resolver:rejecter:)
+    func handlePushMessage(
+        _ data: NSDictionary,
+        resolver resolve: @escaping RCTPromiseResolveBlock,
+        rejecter reject: @escaping RCTPromiseRejectBlock
+    ) {
+        resolve(false)
     }
 
     @objc(handlePushOpen:resolver:rejecter:)

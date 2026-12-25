@@ -234,6 +234,9 @@ func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive respo
 It records the open, which the message's report counts, and sends the message's link to your deep link
 listener. It returns `false` for notifications Dropplink didn't send, so you can handle your own.
 
+With a Notification Service Extension, reports also count delivered, and `Dropplink.handleNotificationResponse(response)`
+in place of `handlePushOpen` adds dismissed: see [push receipts](../docs/push-receipts.md#ios).
+
 - **Token changes are picked up at launch.** If your app includes Firebase Messaging, the SDK reads the
   current FCM token itself every time the app starts and sends it when it changed. Apps that send through APNs
   directly get the current token from `didRegisterForRemoteNotificationsWithDeviceToken`, which iOS calls on

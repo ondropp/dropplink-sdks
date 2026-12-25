@@ -122,6 +122,10 @@ class DropplinkPlugin :
                 if (call.argument<String>("provider") != "apns") Dropplink.setPushToken(call.argument<String>("token"))
                 result.success(null)
             }
+            "handlePushMessage" -> {
+                val data = call.argument<Map<String, String>>("data")
+                result.success(Dropplink.handlePushMessage(context, data))
+            }
             "handlePushOpen" -> {
                 val data = call.argument<Map<String, String>>("data")
                 result.success(Dropplink.handlePushOpen(data))
@@ -172,6 +176,7 @@ class DropplinkPlugin :
         val secret = call.argument<String>("secret").orEmpty()
         val debug = call.argument<Boolean>("debug") ?: false
         val baseUrl = call.argument<String>("baseUrl")
+        val renderPushes = call.argument<Boolean>("renderPushes") ?: false
         val config = if (baseUrl != null) {
             DropplinkConfig(
                 keyId = keyId,
@@ -179,9 +184,10 @@ class DropplinkPlugin :
                 debug = debug,
                 baseUrl = baseUrl,
                 platformWrapper = PLATFORM_WRAPPER,
+                renderPushes = renderPushes,
             )
         } else {
-            DropplinkConfig(keyId = keyId, secret = secret, debug = debug, platformWrapper = PLATFORM_WRAPPER)
+            DropplinkConfig(keyId = keyId, secret = secret, debug = debug, platformWrapper = PLATFORM_WRAPPER, renderPushes = renderPushes)
         }
         try {
             Dropplink.initialize(context, config)

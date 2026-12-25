@@ -27,6 +27,8 @@ final class DropplinkCore: @unchecked Sendable {
         var random: @Sendable () -> Double
         var deliveryQueue: DispatchQueue
         var logSink: (@Sendable (Log.Level, String) -> Void)?
+        /// Tests run without a notification center.
+        var registersNotificationCategory = false
         /// Whether the phone shows this app's notifications now (spec §11, Contacts).
         var notificationsEnabled: @Sendable () async -> Bool = { await currentNotificationPermission() }
         /// The app's current FCM token when it includes Firebase Messaging (spec §11, Contacts).
@@ -45,7 +47,8 @@ final class DropplinkCore: @unchecked Sendable {
                 sleep: { seconds in try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) },
                 random: { Double.random(in: 0...1) },
                 deliveryQueue: .main,
-                logSink: nil
+                logSink: nil,
+                registersNotificationCategory: true
             )
         }
     }
@@ -131,9 +134,24 @@ final class DropplinkCore: @unchecked Sendable {
         events.configure(api: api, installId: installId) { [weak self] in
             await self?.reinitialize() ?? false
         }
+        registerDismissCategory()
         return Task.detached(priority: .utility) { [self] in
             await runInit(config: config)
         }
+    }
+
+    /// Adds the `dropplink` category with `.customDismissAction` to the app's own, so a swipe-away reaches
+    /// the app's notification delegate (`Dropplink.handleNotificationResponse`).
+    private func registerDismissCategory() {
+        #if canImport(UserNotifications) && os(iOS)
+        guard environment.registersNotificationCategory else { return }
+        let center = UNUserNotificationCenter.current()
+        center.getNotificationCategories { categories in
+            guard !categories.contains(where: { $0.identifier == PushReceipts.category }) else { return }
+            let ours = UNNotificationCategory(identifier: PushReceipts.category, actions: [], intentIdentifiers: [], options: [.customDismissAction])
+            center.setNotificationCategories(categories.union([ours]))
+        }
+        #endif
     }
 
     private var openedMessages: [String] = []

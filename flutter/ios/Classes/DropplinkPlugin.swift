@@ -95,6 +95,9 @@ public final class DropplinkPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
                 Dropplink.setPushToken(fcmToken: token)
             }
             result(nil)
+        case "handlePushMessage":
+            // iOS draws pushes itself; delivery receipts come from the Notification Service Extension.
+            result(false)
         case "handlePushOpen":
             let data = args["data"] as? [String: String] ?? [:]
             result(Dropplink.handlePushOpen(userInfo: data))
@@ -171,6 +174,7 @@ public final class DropplinkPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
         let keyId = args["keyId"] as? String ?? ""
         let secret = args["secret"] as? String ?? ""
         let debug = args["debug"] as? Bool ?? false
+        let appGroup = args["appGroup"] as? String
         let config: DropplinkConfig
         if let baseUrl = args["baseUrl"] as? String {
             guard let baseURL = URL(string: baseUrl) else {
@@ -178,10 +182,11 @@ public final class DropplinkPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
                 return
             }
             config = DropplinkConfig(
-                keyId: keyId, secret: secret, debug: debug, baseURL: baseURL, platformWrapper: Self.platformWrapper
+                keyId: keyId, secret: secret, debug: debug, baseURL: baseURL, platformWrapper: Self.platformWrapper,
+                appGroup: appGroup
             )
         } else {
-            config = DropplinkConfig(keyId: keyId, secret: secret, debug: debug, platformWrapper: Self.platformWrapper)
+            config = DropplinkConfig(keyId: keyId, secret: secret, debug: debug, platformWrapper: Self.platformWrapper, appGroup: appGroup)
         }
         Dropplink.initialize(config: config)
         Self.initialized = true

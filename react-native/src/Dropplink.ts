@@ -74,6 +74,8 @@ export const Dropplink = {
       secret: config.secret,
       debug: config.debug ?? false,
       baseUrl: config.baseUrl ?? null,
+      renderPushes: config.renderPushes ?? false,
+      appGroup: config.appGroup ?? null,
     });
   },
 
@@ -265,6 +267,25 @@ export const Dropplink = {
    * opens the message's link through the deep link listener. Resolves whether the notification was
    * Dropplink's. Only string values are read. Never rejects.
    */
+  /**
+   * Android: draws a Dropplink push and records its delivery. Call from `messaging().onMessage` and
+   * `setBackgroundMessageHandler` with `remoteMessage.data`, and set `renderPushes: true`. Works in a headless
+   * task before `initialize`. Resolves whether the message was Dropplink's (then don't show it yourself). Always
+   * `false` on iOS, where the system draws pushes. Never rejects.
+   */
+  async handlePushMessage(data: Record<string, unknown> | null | undefined): Promise<boolean> {
+    if (!data || data.dropplink_render !== '1') return false;
+    const strings: Record<string, string> = {};
+    for (const [key, value] of Object.entries(data)) {
+      if (typeof value === 'string') strings[key] = value;
+    }
+    try {
+      return (await native().handlePushMessage(strings)) === true;
+    } catch {
+      return false;
+    }
+  },
+
   async handlePushOpen(data: Record<string, unknown> | null | undefined): Promise<boolean> {
     if (!data || typeof data.dropplink_mid !== 'string') return false;
     const strings: Record<string, string> = {};

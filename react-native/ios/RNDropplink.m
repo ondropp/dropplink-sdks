@@ -41,6 +41,10 @@ RCT_EXTERN_METHOD(clearProfile)
 RCT_EXTERN_METHOD(setPushToken:(nullable NSString *)token
                   provider:(NSString *)provider)
 
+RCT_EXTERN_METHOD(handlePushMessage:(NSDictionary *)data
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+
 RCT_EXTERN_METHOD(handlePushOpen:(NSDictionary *)data
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)

@@ -35,6 +35,7 @@ class RNDropplinkModule(reactContext: ReactApplicationContext) :
                 secret = config.stringOrNull("secret").orEmpty(),
                 debug = config.hasKey("debug") && !config.isNull("debug") && config.getBoolean("debug"),
                 platformWrapper = PLATFORM_WRAPPER,
+                renderPushes = config.hasKey("renderPushes") && !config.isNull("renderPushes") && config.getBoolean("renderPushes"),
             )
             // Leave the SDK's default baseUrl in place unless JS passed one.
             val sdkConfig = config.stringOrNull("baseUrl")?.let { base.copy(baseUrl = it) } ?: base
@@ -141,6 +142,17 @@ class RNDropplinkModule(reactContext: ReactApplicationContext) :
     fun setPushToken(token: String?, provider: String) {
         // Android sends through FCM only; an APNs token can't belong to this device.
         if (provider != "apns") Dropplink.setPushToken(token)
+    }
+
+    @ReactMethod
+    fun handlePushMessage(data: ReadableMap, promise: Promise) {
+        val strings = HashMap<String, String>()
+        val keys = data.keySetIterator()
+        while (keys.hasNextKey()) {
+            val key = keys.nextKey()
+            if (data.getType(key) == ReadableType.String) data.getString(key)?.let { strings[key] = it }
+        }
+        promise.resolve(Dropplink.handlePushMessage(reactApplicationContext.applicationContext, strings))
     }
 
     @ReactMethod

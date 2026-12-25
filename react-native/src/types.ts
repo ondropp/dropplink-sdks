@@ -8,6 +8,13 @@ export type DropplinkConfig = {
   debug?: boolean;
   /** Defaults to `https://attribution.ondropp.app` (the native SDK's default). */
   baseUrl?: string;
+  /**
+   * Android: `true` once your messaging handlers pass messages to {@link Dropplink.handlePushMessage}; Dropplink then
+   * sends data messages the SDK draws, with delivery and dismiss receipts. Default `false`.
+   */
+  renderPushes?: boolean;
+  /** iOS: the App Group shared with your Notification Service Extension, for delivery receipts. */
+  appGroup?: string;
 };
 
 /**

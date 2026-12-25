@@ -5,6 +5,12 @@ with the iOS, Flutter and React Native SDKs ([docs/sdk-spec.md](../docs/sdk-spec
 
 ## Unreleased
 
+Push receipts ([docs/push-receipts.md](../docs/push-receipts.md)):
+
+- `DropplinkConfig.renderPushes` and `Dropplink.handlePushMessage(context, data)`: Dropplink pushes come as
+  data messages the SDK draws, recording `dropplink_push_delivered`, and `dropplink_push_dismiss` on swipe-away
+  (`PushDismissReceiver`). Receipts from a process without `initialize` are kept and sent at the next start.
+
 Re-engagement contacts and push (spec section 11, Contacts):
 
 - `setEmail`, `setPhone`, `setConsent(email, sms, whatsapp, version)` and `setPushToken` send the

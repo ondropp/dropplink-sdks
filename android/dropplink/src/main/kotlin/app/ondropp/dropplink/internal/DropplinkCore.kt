@@ -68,6 +68,9 @@ internal class DropplinkCore(
 
     /** Queues `/v1/init`, then a flush of whatever earlier launches left in the queue. Called once per process. */
     fun start() {
+        // Receipts from pushes handled while the SDK wasn't initialized.
+        val pending = try { environment.drainPendingReceipts() } catch (t: Throwable) { emptyList() }
+        for ((event, messageId) in pending) pushReceipt(event, messageId)
         runInBackground("init") {
             if (runInit()) {
                 // The token may have been rotated, and the permission changed, while the app was closed.
@@ -218,10 +221,13 @@ internal class DropplinkCore(
             return false
         }
         // "d:": the device endpoint. An SDK upgraded from the contact-only version sends its token once more.
-        val key = "d:$provider:$token|$permission"
+        // Only Android FCM tokens can be drawn by the SDK.
+        val render = config.renderPushes && provider == "fcm"
+        val key = "d:$provider:$token|$permission" + if (render) "|r" else ""
         val fresh = clockMs() / 1000 - queue.pushSentAt() < PUSH_RESEND_SECONDS
         if (queue.pushSent() == key && fresh) return false
         val push = JSONObject().put("token", token).put("provider", provider).put("permission", permission)
+        if (render) push.put("render", true)
         queue.add(QueueItem.PushDevice(push), pushKey = key)
         logger.debug("push token (queued, notifications ${if (permission) "allowed" else "off"})")
         return true
@@ -287,6 +293,30 @@ internal class DropplinkCore(
         }
         track(PushOpen.EVENT, mapOf(PushOpen.MESSAGE_PROP to open.messageId), null)
         open.link?.let(::handleDeepLink)
+    }
+
+    /** Receipts remembered this process, so a message FCM delivers twice counts once. */
+    private val receipts = LinkedHashSet<String>()
+
+    /**
+     * From onMessageReceived (a background thread). Draws a Dropplink data message and records its delivery.
+     * `false` for any other message, which the app handles itself.
+     */
+    fun handlePushMessage(data: Map<String, String>): Boolean {
+        val notice = PushRender.parse { data[it] } ?: return false
+        if (environment.showPush(notice, data)) pushReceipt(PushRender.DELIVERED_EVENT, notice.messageId)
+        return true
+    }
+
+    /** `dropplink_push_delivered` or `dropplink_push_dismiss`, once per message. */
+    fun pushReceipt(event: String, messageId: String) {
+        val first = synchronized(receipts) {
+            if (!receipts.add("$event:$messageId")) return@synchronized false
+            if (receipts.size > PushOpen.REMEMBERED * 2) receipts.remove(receipts.first())
+            true
+        }
+        if (!first) return
+        track(event, mapOf(PushOpen.MESSAGE_PROP to messageId), null)
     }
 
     fun handleDeepLink(url: String) {

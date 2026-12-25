@@ -14,6 +14,10 @@ import app.ondropp.dropplink.internal.LogcatSink
 import app.ondropp.dropplink.internal.Logger
 import app.ondropp.dropplink.internal.MainThreadExecutor
 import app.ondropp.dropplink.internal.PushOpen
+import app.ondropp.dropplink.internal.PendingReceipts
+import app.ondropp.dropplink.internal.PushNotifier
+import app.ondropp.dropplink.internal.PushRender
+import app.ondropp.dropplink.internal.receiptsFile
 import app.ondropp.dropplink.internal.AndroidEnvironment
 import app.ondropp.dropplink.internal.Storage
 import app.ondropp.dropplink.internal.UrlConnectionHttpClient
@@ -186,6 +190,42 @@ public object Dropplink {
     public fun handlePushOpen(data: Map<String, String?>?): Boolean {
         if (data == null) return false
         return pushOpen { key -> data[key] }
+    }
+
+    /**
+     * Draws a Dropplink push and reports it arrived, from your FirebaseMessagingService:
+     *
+     * ```
+     * override fun onMessageReceived(message: RemoteMessage) {
+     *     if (Dropplink.handlePushMessage(this, message.data)) return
+     *     // your own messages
+     * }
+     * ```
+     *
+     * Needs [DropplinkConfig.renderPushes] `true`: then Dropplink sends this phone data messages, which only
+     * the app shows. Swiping the notification away records `dropplink_push_dismiss`; a tap opens your launcher
+     * activity, whose [handlePushOpen] records the open. Works before [initialize] too (a killed Flutter or
+     * React Native app): the receipt is kept and sent at the next start. Returns `false` for messages
+     * Dropplink didn't send.
+     */
+    @JvmStatic
+    public fun handlePushMessage(context: Context, data: Map<String, String>?): Boolean {
+        if (data == null) return false
+        val notice = safely { PushRender.parse { data[it] } } ?: return false
+        val current = synchronized(lock) { core }
+        if (current != null) return safely { current.handlePushMessage(data) } ?: true
+        safely {
+            val app = context.applicationContext ?: context
+            if (PushNotifier(app, Logger(false)).show(notice, data)) PendingReceipts(receiptsFile(app)).add(PushRender.DELIVERED_EVENT, notice.messageId)
+        }
+        return true
+    }
+
+    /** From [PushDismissReceiver]: sent now, or kept for the next start when the SDK isn't initialized. */
+    internal fun pushReceipt(context: Context, event: String, messageId: String) {
+        val current = synchronized(lock) { core }
+        if (current != null) safely { current.pushReceipt(event, messageId) }
+        else safely { PendingReceipts(receiptsFile(context.applicationContext ?: context)).add(event, messageId) }
     }
 
     private fun pushOpen(get: (String) -> String?): Boolean {

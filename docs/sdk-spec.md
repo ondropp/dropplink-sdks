@@ -68,6 +68,8 @@ Names are the same on every platform, adapted to the language's conventions.
 | `secret` | yes | | The key's secret |
 | `debug` | no | `false` | Turns on logging (section 8). Never ship `true`. |
 | `baseUrl` | no | `https://attribution.ondropp.app` | For local testing against `http://10.0.2.2:4100` etc. |
+| `renderPushes` | no | `false` | Android: the app passes messages to `handlePushMessage`, so Dropplink pushes come as data messages the SDK draws (section 11, Push rendering). |
+| `appGroup` | no | none | iOS: the App Group shared with the Notification Service Extension, for delivery receipts (section 11, Push receipts). |
 
 ### Types
 
@@ -105,6 +107,13 @@ only for the link delivered by `/v1/init` after a fresh install.
 | Swift | `@discardableResult handlePushOpen(userInfo: [AnyHashable: Any]) -> Bool` |
 | Dart | `Future<bool> handlePushOpen(Map<String, dynamic>? data)` |
 | TypeScript | `handlePushOpen(data: Record<string, unknown> \| null \| undefined): Promise<boolean>` (never rejects) |
+
+| | `handlePushMessage` (Android draws; section 11, Push rendering) |
+| --- | --- |
+| Kotlin | `handlePushMessage(context: Context, data: Map<String, String>?): Boolean` |
+| Swift | none: `handleNotificationResponse(_ response: UNNotificationResponse) -> Bool` (open or dismiss) and the `DropplinkNotificationService` extension instead |
+| Dart | `Future<bool> handlePushMessage(Map<String, dynamic>? data)` (`false` on iOS) |
+| TypeScript | `handlePushMessage(data: Record<string, unknown> \| null \| undefined): Promise<boolean>` (`false` on iOS, never rejects) |
 
 `logout()`, `setTrackingEnabled(enabled)` and `isTrackingEnabled()` keep their names everywhere
 (Swift: `Dropplink.isTrackingEnabled` is a static property; Dart and TypeScript return `Future<bool>` /
@@ -406,6 +415,43 @@ notification's payload to `handlePushOpen`: Android the intent the tap opens (it
 - `dropplink_link`, when it is `http(s)`, is then handled exactly like `handleDeepLink`: resolved
   through `/v1/deeplink` and delivered to the deep link listener. Other schemes are ignored.
 - The server counts these events per message for the message's open rate.
+
+### Push rendering
+
+Android only, when `DropplinkConfig.renderPushes` is `true`. The device registers with `push.render: true`
+on `/v1/push/device`, and the push-key memo includes it, so turning it on re-sends the token. From then on
+the server sends that device data-only FCM messages (no `notification` block) whose data adds:
+
+| Key | Value |
+|---|---|
+| `dropplink_render` | `"1"` |
+| `dropplink_title`, `dropplink_body` | The notification text |
+| `dropplink_image` | `https` image URL (optional) |
+| `dropplink_sound` | `default` or a sound file name (optional; absent means silent) |
+| `dropplink_channel` | Android notification channel (optional) |
+| `dropplink_tag` | Collapse key: a newer push with the same tag replaces the older one (optional) |
+
+`handlePushMessage(context, data)` returns `false` unless `dropplink_render` is `"1"` and the message id
+and title are valid. Otherwise it draws the notification (tap: the launcher activity with the data as
+extras; delete intent: the SDK's dismiss receiver) and returns `true`. Flutter and React Native forward
+string values only, and only when `dropplink_render` is `"1"`; on iOS they return `false`.
+
+### Push receipts
+
+`dropplink_push_delivered` and `dropplink_push_dismiss`, with `props: { message_id }`, through the normal
+queue. Each (event, message) pair is tracked once per launch.
+
+- Android: delivered when `handlePushMessage` showed the notification (not when the app's notifications
+  are off); dismissed from the delete intent. Without an initialized SDK in the process, receipts are
+  written to `dropplink-receipts.json` (no-backup storage, at most 200) and tracked at the next `start`.
+- iOS: every Dropplink push has `mutable-content: 1` and `category: "dropplink"`. The
+  `DropplinkNotificationService` extension appends the message id to the App Group's UserDefaults key
+  `dropplink.delivered` (at most 200). The app drains it, when `DropplinkConfig.appGroup` is set, at init
+  and on every foreground (with the push-token sync). `initialize` adds the `dropplink` category with
+  `.customDismissAction` to the app's categories. `handleNotificationResponse` tracks the dismissal for
+  `UNNotificationDismissActionIdentifier` and handles any other action as `handlePushOpen`.
+
+Setup for apps: [push-receipts.md](./push-receipts.md).
 
 ### The queue
 

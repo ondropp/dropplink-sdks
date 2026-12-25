@@ -12,6 +12,8 @@ export interface Spec extends TurboModule {
     secret: string;
     debug: boolean;
     baseUrl: string | null;
+    renderPushes: boolean;
+    appGroup: string | null;
   }): Promise<void>;
   handleDeepLink(url: string): Promise<void>;
   getAttribution(): Promise<Object | null>;
@@ -47,6 +49,8 @@ export interface Spec extends TurboModule {
   setPushToken(token: string | null, provider: string): void;
   /** A notification's string data; resolves whether it was a Dropplink message. */
   handlePushOpen(data: Object): Promise<boolean>;
+  /** Android draws a Dropplink data message; resolves whether it was one. iOS resolves false. */
+  handlePushMessage(data: Object): Promise<boolean>;
   setTrackingEnabled(enabled: boolean): void;
   isTrackingEnabled(): Promise<boolean>;
 

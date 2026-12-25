@@ -18,6 +18,16 @@ Pod::Spec.new do |s|
   s.frameworks       = 'Foundation', 'CryptoKit', 'UIKit'
 
   # CocoaPods trunk resolves paths from the repository root; ios/Dropplink.podspec is for `:path =>` installs.
-  s.source_files     = 'ios/Sources/Dropplink/**/*.swift'
-  s.resource_bundles = { 'Dropplink_Privacy' => ['ios/Sources/Dropplink/PrivacyInfo.xcprivacy'] }
+  s.default_subspec  = 'Core'
+
+  s.subspec 'Core' do |core|
+    core.source_files     = 'ios/Sources/Dropplink/**/*.swift'
+    core.resource_bundles = { 'Dropplink_Privacy' => ['ios/Sources/Dropplink/PrivacyInfo.xcprivacy'] }
+  end
+
+  # For the app's Notification Service Extension target: pod 'Dropplink/NotificationService'.
+  s.subspec 'NotificationService' do |ext|
+    ext.source_files = 'ios/Sources/DropplinkNotificationService/**/*.swift'
+    ext.frameworks   = 'Foundation', 'UserNotifications'
+  end
 end

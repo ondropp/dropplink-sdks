@@ -12,4 +12,9 @@
         </intent>
     </queries>
 
+    <application>
+        <!-- Records dropplink_push_dismiss when a notification the SDK drew is swiped away. -->
+        <receiver android:name="app.ondropp.dropplink.PushDismissReceiver" android:exported="false" />
+    </application>
+
 </manifest>

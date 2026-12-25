@@ -25,6 +25,11 @@ internal class AndroidEnvironment(
 ) : Environment {
 
     private val referrerReader = InstallReferrerReader(context, logger)
+    private val notifier = PushNotifier(context, logger)
+
+    override fun showPush(notice: PushRender.Notice, data: Map<String, String>): Boolean = notifier.show(notice, data)
+
+    override fun drainPendingReceipts(): List<Pair<String, String>> = PendingReceipts(receiptsFile(context)).drain()
 
     override val appVersion: String by lazy {
         try {
@@ -102,6 +107,8 @@ internal class AndroidEnvironment(
 }
 
 internal fun storageFile(context: Context): File = File(context.noBackupFilesDir, "dropplink.json")
+
+internal fun receiptsFile(context: Context): File = File(context.noBackupFilesDir, "dropplink-receipts.json")
 
 internal fun queueFile(context: Context): File = File(context.noBackupFilesDir, "dropplink-queue.json")
 

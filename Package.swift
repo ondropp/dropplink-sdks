@@ -9,12 +9,19 @@ let package = Package(
     platforms: [.iOS(.v13), .macOS(.v10_15)],
     products: [
         .library(name: "Dropplink", targets: ["Dropplink"]),
+        // For the app's Notification Service Extension: delivery receipts and push images.
+        .library(name: "DropplinkNotificationService", targets: ["DropplinkNotificationService"]),
     ],
     targets: [
         .target(
             name: "Dropplink",
             path: "ios/Sources/Dropplink",
             resources: [.copy("PrivacyInfo.xcprivacy")],
+            swiftSettings: [.enableExperimentalFeature("StrictConcurrency")]
+        ),
+        .target(
+            name: "DropplinkNotificationService",
+            path: "ios/Sources/DropplinkNotificationService",
             swiftSettings: [.enableExperimentalFeature("StrictConcurrency")]
         ),
     ]

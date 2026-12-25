@@ -75,6 +75,7 @@ All requests go over HTTPS to `attribution.ondropp.app` and are signed with your
 | You call `setProfile` | `profile` | The logged-in user's name, gender, birth year, city, language and custom fields you pass, with the consent version. Only when you turned user profiles on; the server encrypts the name. See [user-profiles.md](./user-profiles.md). |
 | You call `setPushToken`; and at launch and on foreground when it or the permission changed | `push.token`, `push.provider`, `push.permission` | This device's FCM or APNs push token, and whether the phone currently allows notifications, with or without a login. The server encrypts the token. |
 | You call `handlePushOpen` for a tapped Dropplink notification | event `dropplink_push_open` with `message_id` | Sent like a `track` event: which message was opened. |
+| A Dropplink push reaches the phone or is swiped away ([push receipts](./push-receipts.md), opt-in) | events `dropplink_push_delivered` / `dropplink_push_dismiss` with `message_id`; `push.render` | Sent like `track` events: which message arrived or was dismissed. `push.render` says the app draws Dropplink pushes itself. |
 | Server response | `attribution` | Which link / campaign / creator the install came from, stored on the device for `getAttribution()`. |
 
 `setTrackingEnabled(false)` stops `track`, `identify`, `logout` and contact calls from producing requests, and

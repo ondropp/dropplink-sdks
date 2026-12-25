@@ -5,6 +5,11 @@ Flutter SDKs ([docs/sdk-spec.md](../docs/sdk-spec.md)).
 
 ## Unreleased
 
+Push receipts ([docs/push-receipts.md](../docs/push-receipts.md)):
+
+- `renderPushes` and `appGroup` in `initialize`, and `Dropplink.handlePushMessage(data)` (Android draws the
+  push and records delivery and dismissal; iOS delivery via the Notification Service Extension).
+
 - `Dropplink.setEmail`, `setPhone`, `setConsent({ email, sms, whatsapp, version })`, `setPushToken` (FCM)
   and `setApnsToken` (iOS, hex) bridge the native contact and push calls for re-engagement campaigns.
 - `Dropplink.handlePushOpen(data)` bridges the native push-open call: resolves `true` for a Dropplink

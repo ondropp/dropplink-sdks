@@ -333,12 +333,29 @@ final class EventPipeline: @unchecked Sendable {
         }
     }
 
+    /// Delivery receipts already sent this launch.
+    private var receiptsSent = Set<String>()
+
+    /// `dropplink_push_delivered` / `dropplink_push_dismiss`, once per message this launch.
+    func pushReceipt(_ event: String, messageId: String) {
+        let first: Bool = lock.locked { receiptsSent.insert("\(event):\(messageId)").inserted }
+        guard first else { return }
+        track(event, props: [PushOpen.messageProp: messageId], revenue: nil)
+    }
+
+    /// Sends what the Notification Service Extension recorded (at init and each foreground, with the token).
+    private func sendDeliveryReceipts() {
+        guard let appGroup = lock.locked({ api?.config.appGroup }) else { return }
+        for id in PushReceipts.drain(appGroup: appGroup) { pushReceipt(PushReceipts.deliveredEvent, messageId: id) }
+    }
+
     /// Reads the notification permission, then queues the push token (`/v1/push/device`, no login needed) when
     /// the token or the permission differs from what was last queued, or that was a month ago. Returns the task
     /// (tests await it).
     @discardableResult
     func syncPush() -> Task<Void, Never> {
-        Task.detached(priority: .utility) { [self] in
+        sendDeliveryReceipts()
+        return Task.detached(priority: .utility) { [self] in
             let permission = await notificationsEnabled()
             await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
                 workQueue.async { [self] in

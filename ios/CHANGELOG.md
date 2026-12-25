@@ -5,6 +5,15 @@ Native SDKs ([docs/sdk-spec.md](../docs/sdk-spec.md)).
 
 ## Unreleased
 
+Push receipts ([docs/push-receipts.md](../docs/push-receipts.md)):
+
+- New `DropplinkNotificationService` library (SwiftPM product, pod `Dropplink/NotificationService`) for the
+  app's Notification Service Extension: records delivery in an App Group and attaches the push image.
+- `DropplinkConfig.appGroup`: the app sends those as `dropplink_push_delivered` at launch and foreground.
+- `Dropplink.handleNotificationResponse(_:)`: a tap records the open, a swipe-away `dropplink_push_dismiss`
+  (`initialize` registers the `dropplink` category with `.customDismissAction`).
+- The podspec now has subspecs: `Dropplink` (default, `Core`) is unchanged for apps.
+
 Re-engagement contacts and push (spec section 11, Contacts):
 
 - `setEmail`, `setPhone`, `setConsent(email, sms, whatsapp, version)` and `setPushToken(_:)` (APNs) / `setPushToken(fcmToken:)` send the

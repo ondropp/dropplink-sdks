@@ -167,6 +167,8 @@ if (initial != null) Dropplink.handlePushOpen(initial.data);
 It records the open, which the message's report counts, and sends the message's link to your deep link
 listener. It returns `false` for notifications Dropplink didn't send, so you can handle your own.
 
+For delivered and dismissed counts, see [push receipts](../docs/push-receipts.md#flutter).
+
 - **Token changes are picked up at launch.** If your app includes Firebase Messaging, the SDK reads the
   current FCM token itself every time the app starts and sends it when it changed (the native SDKs do this, on Android and iOS). Forwarding
   refreshes yourself is still recommended, so a token that changes while the app is open reaches us

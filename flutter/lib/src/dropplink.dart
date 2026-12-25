@@ -38,6 +38,11 @@ abstract final class Dropplink {
   /// the dashboard's Install debugger. Never ship `debug: true`.
   /// [baseUrl] overrides the server, e.g. `http://10.0.2.2:4100` for local
   /// testing.
+  /// [renderPushes] (Android): set `true` once your FirebaseMessaging handlers
+  /// pass messages to [handlePushMessage]; Dropplink then sends data messages
+  /// the SDK draws, with delivery and dismiss receipts.
+  /// [appGroup] (iOS): the App Group shared with your Notification Service
+  /// Extension (`DropplinkNotificationService`), for delivery receipts.
   ///
   /// Throws a `PlatformException` with code `invalid_config` if the native SDK
   /// rejects the config (empty key id or secret, key id not starting with
@@ -47,12 +52,16 @@ abstract final class Dropplink {
     required String secret,
     bool debug = false,
     String? baseUrl,
+    bool renderPushes = false,
+    String? appGroup,
   }) {
     return _channel.initialize(
       keyId: keyId,
       secret: secret,
       debug: debug,
       baseUrl: baseUrl,
+      renderPushes: renderPushes,
+      appGroup: appGroup,
     );
   }
 
@@ -167,6 +176,27 @@ abstract final class Dropplink {
   /// `null` removes it. Ignored on Android.
   static Future<void> setApnsToken(String? hexToken) =>
       _quietly(() => _channel.setPushToken(hexToken, provider: 'apns'));
+
+  /// Android: draws a Dropplink push and records its delivery. Call from both
+  /// `FirebaseMessaging.onMessage` and your `onBackgroundMessage` handler with
+  /// `message.data`, and set `renderPushes: true` in [initialize]. Works
+  /// before [initialize] in a background isolate. Returns whether the message
+  /// was Dropplink's (then don't show it yourself). Always `false` on iOS,
+  /// where the system draws pushes.
+  static Future<bool> handlePushMessage(Map<String, dynamic>? data) async {
+    if (data == null || data['dropplink_render'] != '1') return false;
+    final strings = <String, String>{
+      for (final entry in data.entries)
+        if (entry.value is String) entry.key: entry.value as String,
+    };
+    try {
+      return await _channel.handlePushMessage(strings);
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
 
   /// Reports a tap on a notification: pass its data
   /// (`RemoteMessage.data` from `FirebaseMessaging.onMessageOpenedApp` and

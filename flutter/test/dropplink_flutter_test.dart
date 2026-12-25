@@ -401,6 +401,53 @@ void main() {
     });
   });
 
+  group('handlePushMessage', () {
+    test('passes a Dropplink data message to the native SDK', () async {
+      reply = (call) => call.method == 'handlePushMessage' ? true : null;
+      final handled = await Dropplink.handlePushMessage(<String, dynamic>{
+        'dropplink_render': '1',
+        'dropplink_mid': 'bc_1',
+        'dropplink_title': 'Sale',
+        'n': 3,
+      });
+      expect(handled, isTrue);
+      expect(calls.last.method, 'handlePushMessage');
+      expect(calls.last.arguments, {
+        'data': {
+          'dropplink_render': '1',
+          'dropplink_mid': 'bc_1',
+          'dropplink_title': 'Sale',
+        },
+      });
+    });
+
+    test('other messages never reach the native SDK', () async {
+      final before = calls.length;
+      expect(
+        await Dropplink.handlePushMessage({'dropplink_mid': 'bc_1'}),
+        isFalse,
+      );
+      expect(await Dropplink.handlePushMessage(null), isFalse);
+      expect(calls.length, before);
+    });
+
+    test('initialize sends renderPushes and appGroup only when set', () async {
+      await Dropplink.initialize(
+        keyId: 'ak_test',
+        secret: 's3cret',
+        renderPushes: true,
+        appGroup: 'group.com.brand.shop',
+      );
+      expect(calls.last.arguments, <String, Object?>{
+        'keyId': 'ak_test',
+        'secret': 's3cret',
+        'debug': false,
+        'renderPushes': true,
+        'appGroup': 'group.com.brand.shop',
+      });
+    });
+  });
+
   group('handlePushOpen', () {
     test(
       'passes a Dropplink payload as strings and returns the answer',

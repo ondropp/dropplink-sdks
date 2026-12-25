@@ -31,12 +31,16 @@ class DropplinkChannel {
     required String secret,
     required bool debug,
     String? baseUrl,
+    bool renderPushes = false,
+    String? appGroup,
   }) {
     return _methods.invokeMethod<void>('initialize', <String, Object?>{
       'keyId': keyId,
       'secret': secret,
       'debug': debug,
       'baseUrl': ?baseUrl,
+      if (renderPushes) 'renderPushes': true,
+      'appGroup': ?appGroup,
     });
   }
 
@@ -138,6 +142,16 @@ class DropplinkChannel {
       'token': token,
       'provider': provider,
     });
+  }
+
+  /// Calls the native `handlePushMessage` (Android draws the push); `true` when
+  /// it was a Dropplink message.
+  Future<bool> handlePushMessage(Map<String, String> data) async {
+    final handled = await _methods.invokeMethod<bool>(
+      'handlePushMessage',
+      <String, Object?>{'data': data},
+    );
+    return handled ?? false;
   }
 
   /// Calls the native `handlePushOpen` with a notification's data; `true` when

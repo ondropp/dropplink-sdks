@@ -140,6 +140,16 @@ internal class FakeEnvironment(
         return firebaseToken
     }
 
+    var notificationsShown = true
+    val shown = mutableListOf<PushRender.Notice>()
+    override fun showPush(notice: PushRender.Notice, data: Map<String, String>): Boolean {
+        if (notificationsShown) shown += notice
+        return notificationsShown
+    }
+
+    val pendingReceipts = mutableListOf<Pair<String, String>>()
+    override fun drainPendingReceipts(): List<Pair<String, String>> = pendingReceipts.toList().also { pendingReceipts.clear() }
+
     val openedInBrowser = mutableListOf<String>()
     override fun openInBrowser(url: String): Boolean {
         openedInBrowser += url

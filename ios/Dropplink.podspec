@@ -18,6 +18,16 @@ Pod::Spec.new do |s|
   s.frameworks       = 'Foundation', 'CryptoKit', 'UIKit'
 
   # Paths are relative to this file (ios/), which is what `pod lib lint` and `:path =>` installs use.
-  s.source_files     = 'Sources/Dropplink/**/*.swift'
-  s.resource_bundles = { 'Dropplink_Privacy' => ['Sources/Dropplink/PrivacyInfo.xcprivacy'] }
+  s.default_subspec  = 'Core'
+
+  s.subspec 'Core' do |core|
+    core.source_files     = 'Sources/Dropplink/**/*.swift'
+    core.resource_bundles = { 'Dropplink_Privacy' => ['Sources/Dropplink/PrivacyInfo.xcprivacy'] }
+  end
+
+  # For the app's Notification Service Extension target: pod 'Dropplink/NotificationService'.
+  s.subspec 'NotificationService' do |ext|
+    ext.source_files = 'Sources/DropplinkNotificationService/**/*.swift'
+    ext.frameworks   = 'Foundation', 'UserNotifications'
+  end
 end

@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(UserNotifications)
+import UserNotifications
+#endif
 
 /// Entry point of the Dropplink SDK.
 ///
@@ -56,6 +59,25 @@ public enum Dropplink {
         core.handlePushOpen(open)
         return true
     }
+
+    #if canImport(UserNotifications) && !os(watchOS)
+    /// Reports what the user did with a notification: call from
+    /// `userNotificationCenter(_:didReceive:withCompletionHandler:)` with the response. A tap records the open
+    /// like `handlePushOpen(userInfo:)`; a swipe-away records `dropplink_push_dismiss` (iOS reports it because
+    /// Dropplink pushes use the `dropplink` category, which `initialize` registers with `.customDismissAction`).
+    /// Returns whether the notification was Dropplink's.
+    @discardableResult
+    public static func handleNotificationResponse(_ response: UNNotificationResponse) -> Bool {
+        let userInfo = response.notification.request.content.userInfo
+        guard let open = PushOpen.parse(userInfo) else { return false }
+        if response.actionIdentifier == UNNotificationDismissActionIdentifier {
+            core.events.pushReceipt(PushReceipts.dismissEvent, messageId: open.messageId)
+        } else {
+            core.handlePushOpen(open)
+        }
+        return true
+    }
+    #endif
 
     /// The last attribution the server returned, or `nil` before the first successful init. Cached on disk.
     public static var attribution: Attribution? { core.attribution }

@@ -32,6 +32,7 @@ function setup(options: { linked?: boolean; initialUrl?: string | null } = {}) {
     setTrackingEnabled: jest.fn((_enabled: boolean) => {}),
     isTrackingEnabled: jest.fn((): Promise<boolean> => Promise.resolve(true)),
     handlePushOpen: jest.fn((_data: Object): Promise<boolean> => Promise.resolve(true)),
+    handlePushMessage: jest.fn((_data: Object): Promise<boolean> => Promise.resolve(true)),
     addListener: jest.fn(),
     removeListeners: jest.fn(),
   };
@@ -104,6 +105,8 @@ describe('initialize', () => {
       secret: 's3cret',
       debug: false,
       baseUrl: null,
+      renderPushes: false,
+      appGroup: null,
     });
   });
 
@@ -121,6 +124,8 @@ describe('initialize', () => {
       secret: 's',
       debug: true,
       baseUrl: 'http://10.0.2.2:4100',
+      renderPushes: false,
+      appGroup: null,
     });
   });
 
@@ -497,6 +502,19 @@ describe('contacts and push', () => {
       ],
     ]);
     expect(nativeModule.clearProfile).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('push messages', () => {
+  it('passes a Dropplink data message as strings; others never reach the native module', async () => {
+    const { api, nativeModule } = setup();
+    await expect(api.Dropplink.handlePushMessage({ dropplink_render: '1', dropplink_mid: 'bc_1', n: 3 })).resolves.toBe(true);
+    expect(nativeModule.handlePushMessage).toHaveBeenCalledWith({ dropplink_render: '1', dropplink_mid: 'bc_1' });
+    await expect(api.Dropplink.handlePushMessage({ dropplink_mid: 'bc_1' })).resolves.toBe(false);
+    await expect(api.Dropplink.handlePushMessage(null)).resolves.toBe(false);
+    expect(nativeModule.handlePushMessage).toHaveBeenCalledTimes(1);
+    nativeModule.handlePushMessage.mockRejectedValueOnce(new Error('native'));
+    await expect(api.Dropplink.handlePushMessage({ dropplink_render: '1', dropplink_mid: 'bc_1' })).resolves.toBe(false);
   });
 });
 

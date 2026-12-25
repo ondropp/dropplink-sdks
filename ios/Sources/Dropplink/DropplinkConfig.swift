@@ -12,19 +12,24 @@ public struct DropplinkConfig: Sendable {
     public let baseURL: URL
     /// Set by the Flutter (`"flutter"`) and React Native (`"rn"`) packages, never by apps.
     public let platformWrapper: String?
+    /// The App Group shared with your Notification Service Extension (`DropplinkNotificationService`), whose
+    /// delivery receipts the SDK sends as `dropplink_push_delivered`. `nil`: no delivery receipts.
+    public let appGroup: String?
 
     public init(
         keyId: String,
         secret: String,
         debug: Bool = false,
         baseURL: URL = URL(string: "https://attribution.ondropp.app")!,
-        platformWrapper: String? = nil
+        platformWrapper: String? = nil,
+        appGroup: String? = nil
     ) {
         self.keyId = keyId.trimmingCharacters(in: .whitespacesAndNewlines)
         self.secret = secret
         self.debug = debug
         self.baseURL = baseURL
         self.platformWrapper = platformWrapper?.isEmpty == true ? nil : platformWrapper
+        self.appGroup = appGroup?.isEmpty == true ? nil : appGroup
     }
 
     /// `0.2.1` for native apps, `0.2.1-flutter` / `0.2.1-rn` through a wrapper.
@@ -44,6 +49,7 @@ public struct DropplinkConfig: Sendable {
 extension DropplinkConfig: CustomStringConvertible {
     public var description: String {
         "DropplinkConfig(keyId: \(keyId), secret: <redacted>, debug: \(debug), baseURL: \(baseURL)"
-            + (platformWrapper.map { ", platformWrapper: \($0)" } ?? "") + ")"
+            + (platformWrapper.map { ", platformWrapper: \($0)" } ?? "")
+            + (appGroup.map { ", appGroup: \($0)" } ?? "") + ")"
     }
 }

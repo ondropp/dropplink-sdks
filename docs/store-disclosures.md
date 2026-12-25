@@ -30,6 +30,7 @@ This is not legal advice.
 | `setProfile(...)` gender, birth year, city, language, custom | Other info | Other Data |
 | `setPushToken(...)` | Device or other IDs | Identifiers → Device ID |
 | `handlePushOpen(...)` | App interactions | Usage Data → Product Interaction |
+| `handlePushMessage(...)`, `handleNotificationResponse(...)`, the notification service extension (push receipts) | App interactions | Usage Data → Product Interaction |
 | The SDK at all (our server looks up country, region and city from the request) | Approximate location | Location → Coarse Location |
 
 **Why "App interactions" / "Product Interaction" even without `track`:** every launch sends `/v1/init`, which
